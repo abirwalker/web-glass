@@ -7,6 +7,8 @@
   "type": "module",
   "scripts": {
     "check": "tsc",
+    "build": "tsc -p tsconfig.build.json",
+    "demo": "npm run build && node scripts/serve.ts",
     "test": "node --test \"src/**/*.test.ts\""
   },
   "devDependencies": {
