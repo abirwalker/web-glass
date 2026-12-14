@@ -144,7 +144,7 @@ function frame(now: number) {
   const dt = last ? Math.min((now - last) / 1000, 0.25) : 1 / 60;
   last = now;
   ctx.clearRect(0, 0, width, height);
-  label('web-glass: what runs so far. The glass itself needs the WebGPU renderer, which is next.', 32, 36, '#0a0a0a', 18, 700);
+  label('web-glass on a 2D canvas: corners, springs and colors. The glass is at /demo/glass.html.', 32, 36, '#0a0a0a', 18, 700);
   drawCorners(76);
   drawSprings(270, dt);
   drawColors(500);
