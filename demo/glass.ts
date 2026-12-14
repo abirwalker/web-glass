@@ -1,10 +1,13 @@
 // Glass on WebGPU over a moving 2D canvas backdrop: a thick panel to drag, a regular toolbar, a
-// clear button, a lens that follows the pointer and two drops that fuse.
-import { Spring2d, SpringRect, Tuning } from '../src/animation.ts';
+// clear button, two drops that fuse and two sliders whose thumbs lift into lenses.
+import { SpringRect, Tuning } from '../src/animation.ts';
+import type { Color } from '../src/color.ts';
 import { Rect, rect, vec2, type Vec2 } from '../src/geometry.ts';
 import { Corner, Glass, glassShape, Material } from '../src/material.ts';
 import { GlassList } from '../src/gpu/glass-list.ts';
 import { Renderer } from '../src/gpu/renderer.ts';
+import { Surface, Theme } from '../src/theme.ts';
+import { Slider, type SliderFrame } from '../src/widgets/slider.ts';
 
 const canvas = document.querySelector<HTMLCanvasElement>('#glass')!;
 const backdrop = document.createElement('canvas');
@@ -42,17 +45,27 @@ function resize() {
 addEventListener('resize', resize);
 resize();
 
-let scene = 1;
+const theme = new Theme();
+const surface = Surface.content(false);
+const tint = new Slider(theme.glassTint);
+const scenes = new Slider(1, { min: 1, max: 4, step: 1 });
+const sliders = [tint, scenes];
+let active: Slider = tint;
 let moving = true;
 addEventListener('keydown', event => {
-  if (event.key >= '1' && event.key <= '4') scene = Number(event.key);
+  if (event.key >= '1' && event.key <= '4') scenes.value = Number(event.key);
   if (event.key.toLowerCase() === 'm') moving = !moving;
+  if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') {
+    active.nudge(event.key === 'ArrowRight' ? 1 : -1);
+    event.preventDefault();
+  }
 });
 
 // Backdrops with sharp edges, fine text and strong color, so the bend, blur and rim read clearly.
 function drawBackdrop(t: number) {
   const p = paint;
   p.setTransform(ppp, 0, 0, ppp, 0, 0);
+  const scene = scenes.value;
   if (scene === 1) {
     const g = p.createLinearGradient(0, 0, width, height);
     g.addColorStop(0, '#ff9a3c');
@@ -102,20 +115,76 @@ function drawBackdrop(t: number) {
 const panel = new SpringRect(rect(80, 90, 340, 220));
 let panelTarget = rect(80, 90, 340, 220);
 let drag: Vec2 | null = null;
-const lens = new Spring2d();
-let pointer = vec2(innerWidth * 0.7, innerHeight * 0.45);
+
+// A light card with the sliders, drawn into the backdrop like any app content under glass.
+const CARD_WIDTH = 340;
+const card = () => rect(460, 90, CARD_WIDTH, 168);
+const sliderBox = (i: number) => {
+  const c = card();
+  return Rect.fromMinSize(vec2(c.min.x + 24, c.min.y + 44 + i * 74), vec2(c.width() - 48, Slider.height(theme)));
+};
+
 canvas.addEventListener('pointerdown', event => {
   const at = vec2(event.clientX, event.clientY);
-  if (panel.rect().contains(at)) {
+  const hit = sliders.findIndex((_, i) => sliderBox(i).expand(8).contains(at));
+  if (hit >= 0) {
+    active = sliders[hit]!;
+    active.press(at.x);
+  } else if (panel.rect().contains(at)) {
     drag = at.sub(panelTarget.min);
-    canvas.setPointerCapture(event.pointerId);
+  } else {
+    return;
   }
+  canvas.setPointerCapture(event.pointerId);
 });
 canvas.addEventListener('pointermove', event => {
-  pointer = vec2(event.clientX, event.clientY);
-  if (drag) panelTarget = Rect.fromMinSize(pointer.sub(drag), panelTarget.size());
+  const at = vec2(event.clientX, event.clientY);
+  for (const s of sliders) if (s.isHeld()) s.drag(at.x);
+  if (drag) panelTarget = Rect.fromMinSize(at.sub(drag), panelTarget.size());
 });
-canvas.addEventListener('pointerup', () => { drag = null; });
+const release = () => {
+  drag = null;
+  for (const s of sliders) s.release();
+};
+canvas.addEventListener('pointerup', release);
+canvas.addEventListener('pointercancel', release);
+
+const css = (c: Color) => `rgb(${c.r * 255} ${c.g * 255} ${c.b * 255} / ${c.a})`;
+function capsule(r: Rect, color: Color) {
+  paint.fillStyle = css(color);
+  paint.beginPath();
+  paint.roundRect(r.min.x, r.min.y, r.width(), r.height(), Math.min(r.width(), r.height()) / 2);
+  paint.fill();
+}
+function drawCard(frames: SliderFrame[]) {
+  const c = card();
+  const p = paint;
+  p.fillStyle = 'rgb(250 250 252 / 94%)';
+  p.beginPath();
+  p.roundRect(c.min.x, c.min.y, c.width(), c.height(), 22);
+  p.fill();
+  const labels: [string, string][] = [
+    ['Glass tint', `${Math.round(tint.value * 100)}%`],
+    ['Backdrop', `${scenes.value} of 4`],
+  ];
+  labels.forEach(([name, value], i) => {
+    const box = sliderBox(i);
+    p.font = '600 14px system-ui, sans-serif';
+    p.fillStyle = '#1b1b1f';
+    p.textAlign = 'left';
+    p.fillText(name, box.min.x, box.min.y - 6);
+    p.font = '400 14px system-ui, sans-serif';
+    p.fillStyle = '#56565c';
+    p.textAlign = 'right';
+    p.fillText(value, box.max.x, box.min.y - 6);
+  });
+  p.textAlign = 'left';
+  for (const f of frames) {
+    capsule(f.track, f.trackColor);
+    capsule(f.fill, f.fillColor);
+    for (const t of f.ticks) capsule(t, f.tickColor);
+  }
+}
 
 const list = new GlassList();
 const settings = { ppp: 1, glassTint: 0.35, reduceTransparency: false, increaseContrast: false };
@@ -126,10 +195,13 @@ function frame(now: number) {
   last = now;
   if (moving) clock += dt;
   drawBackdrop(clock);
+  const frames = sliders.map((s, i) => s.frame(sliderBox(i), theme, surface, dt, ppp));
+  theme.glassTint = tint.value;
+  drawCard(frames);
 
   panel.step(panelTarget, Tuning.SMOOTH, Tuning.SMOOTH, dt);
-  lens.step(pointer, Tuning.PRESS, dt);
   settings.ppp = ppp;
+  settings.glassTint = theme.glassTint;
   list.clear();
   list.add(Glass.of(panel.rect(), 28, Material.THICK), settings);
   const bar = Rect.fromCenterSize(vec2(width / 2, height - 70), vec2(Math.min(420, width - 40), 60));
@@ -142,8 +214,7 @@ function frame(now: number) {
     glassShape(Rect.fromCenterSize(drops, vec2(84, 84)), Corner.CAPSULE),
     glassShape(Rect.fromCenterSize(orbit, vec2(60, 60)), Corner.CAPSULE),
   ], Material.REGULAR).withFuse(28), settings);
-  // The lens a slider thumb lifts into, at rust-glass's lifted size.
-  list.add(Glass.of(Rect.fromCenterSize(lens.value(), vec2(52, 35)), Corner.CAPSULE, Material.LENS), settings);
+  for (const f of frames) list.add(f.glass, settings);
 
   renderer.render(backdrop, list, { ppp });
   requestAnimationFrame(frame);
