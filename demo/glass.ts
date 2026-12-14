@@ -1,5 +1,5 @@
 // Glass on WebGPU over a moving 2D canvas backdrop: a thick panel to drag, a regular toolbar, a
-// clear button, two drops that fuse and two sliders whose thumbs lift into lenses.
+// clear button, two drops that fuse, and sliders and a switch whose knobs lift into lenses.
 import { SpringRect, Tuning } from '../src/animation.ts';
 import type { Color } from '../src/color.ts';
 import { Rect, rect, vec2, type Vec2 } from '../src/geometry.ts';
@@ -8,6 +8,7 @@ import { GlassList } from '../src/gpu/glass-list.ts';
 import { Renderer } from '../src/gpu/renderer.ts';
 import { Surface, Theme } from '../src/theme.ts';
 import { Slider, type SliderFrame } from '../src/widgets/slider.ts';
+import { Switch, type SwitchFrame } from '../src/widgets/switch.ts';
 
 const canvas = document.querySelector<HTMLCanvasElement>('#glass')!;
 const backdrop = document.createElement('canvas');
@@ -50,11 +51,11 @@ const surface = Surface.content(false);
 const tint = new Slider(theme.glassTint);
 const scenes = new Slider(1, { min: 1, max: 4, step: 1 });
 const sliders = [tint, scenes];
+const animate = new Switch(true);
 let active: Slider = tint;
-let moving = true;
 addEventListener('keydown', event => {
   if (event.key >= '1' && event.key <= '4') scenes.value = Number(event.key);
-  if (event.key.toLowerCase() === 'm') moving = !moving;
+  if (event.key.toLowerCase() === 'm') animate.toggle();
   if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') {
     active.nudge(event.key === 'ArrowRight' ? 1 : -1);
     event.preventDefault();
@@ -118,16 +119,24 @@ let drag: Vec2 | null = null;
 
 // A light card with the sliders, drawn into the backdrop like any app content under glass.
 const CARD_WIDTH = 340;
-const card = () => rect(460, 90, CARD_WIDTH, 168);
+const card = () => rect(460, 90, CARD_WIDTH, 222);
 const sliderBox = (i: number) => {
   const c = card();
   return Rect.fromMinSize(vec2(c.min.x + 24, c.min.y + 44 + i * 74), vec2(c.width() - 48, Slider.height(theme)));
 };
 
+const switchTrack = () => {
+  const c = card();
+  const size = Switch.size();
+  return Rect.fromMinSize(vec2(c.max.x - 24 - size.x, c.min.y + 172), size);
+};
+
 canvas.addEventListener('pointerdown', event => {
   const at = vec2(event.clientX, event.clientY);
   const hit = sliders.findIndex((_, i) => sliderBox(i).expand(8).contains(at));
-  if (hit >= 0) {
+  if (switchTrack().expand(8).contains(at)) {
+    animate.press(at.x);
+  } else if (hit >= 0) {
     active = sliders[hit]!;
     active.press(at.x);
   } else if (panel.rect().contains(at)) {
@@ -140,11 +149,13 @@ canvas.addEventListener('pointerdown', event => {
 canvas.addEventListener('pointermove', event => {
   const at = vec2(event.clientX, event.clientY);
   for (const s of sliders) if (s.isHeld()) s.drag(at.x);
+  if (animate.isHeld()) animate.drag(at.x);
   if (drag) panelTarget = Rect.fromMinSize(at.sub(drag), panelTarget.size());
 });
-const release = () => {
+const release = (event: PointerEvent) => {
   drag = null;
   for (const s of sliders) s.release();
+  animate.release(event.clientX);
 };
 canvas.addEventListener('pointerup', release);
 canvas.addEventListener('pointercancel', release);
@@ -156,7 +167,7 @@ function capsule(r: Rect, color: Color) {
   paint.roundRect(r.min.x, r.min.y, r.width(), r.height(), Math.min(r.width(), r.height()) / 2);
   paint.fill();
 }
-function drawCard(frames: SliderFrame[]) {
+function drawCard(frames: SliderFrame[], toggle: SwitchFrame) {
   const c = card();
   const p = paint;
   p.fillStyle = 'rgb(250 250 252 / 94%)';
@@ -179,6 +190,13 @@ function drawCard(frames: SliderFrame[]) {
     p.fillText(value, box.max.x, box.min.y - 6);
   });
   p.textAlign = 'left';
+  p.font = '600 14px system-ui, sans-serif';
+  p.fillStyle = '#1b1b1f';
+  p.textBaseline = 'middle';
+  p.fillText('Animate backdrop', c.min.x + 24, toggle.track.center().y);
+  p.textBaseline = 'alphabetic';
+  capsule(toggle.track, toggle.offColor);
+  capsule(toggle.track, toggle.onColor);
   for (const f of frames) {
     capsule(f.track, f.trackColor);
     capsule(f.fill, f.fillColor);
@@ -193,11 +211,12 @@ let clock = 0;
 function frame(now: number) {
   const dt = last ? Math.min((now - last) / 1000, 0.25) : 1 / 60;
   last = now;
-  if (moving) clock += dt;
+  const toggle = animate.frame(switchTrack(), theme, surface, dt, ppp);
+  if (animate.on) clock += dt;
   drawBackdrop(clock);
   const frames = sliders.map((s, i) => s.frame(sliderBox(i), theme, surface, dt, ppp));
   theme.glassTint = tint.value;
-  drawCard(frames);
+  drawCard(frames, toggle);
 
   panel.step(panelTarget, Tuning.SMOOTH, Tuning.SMOOTH, dt);
   settings.ppp = ppp;
@@ -215,6 +234,7 @@ function frame(now: number) {
     glassShape(Rect.fromCenterSize(orbit, vec2(60, 60)), Corner.CAPSULE),
   ], Material.REGULAR).withFuse(28), settings);
   for (const f of frames) list.add(f.glass, settings);
+  list.add(toggle.glass, settings);
 
   renderer.render(backdrop, list, { ppp });
   requestAnimationFrame(frame);
