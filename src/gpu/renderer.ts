@@ -6,20 +6,23 @@
  * anything was drawn since, and the blur shader halves the scene into a mip chain, so the glass
  * refracts everything below it. The frame then goes to the screen with a dither.
  *
- * Not ported yet: text, images, masks, captures of only the region behind each pass (the whole
+ * Text comes from {@link TextAtlas}, rasterized by the browser.
+ *
+ * Not ported yet: images and sprites, captures of only the region behind each pass (the whole
  * frame is copied), damage tracking, half resolution insides and automatic quality.
  */
 import { GLASS_WORDS, SHAPE_WORDS } from './glass-list.ts';
-import { SHAPE_INST_WORDS, type PaintList } from './paint-list.ts';
+import { MASK_WORDS, SHAPE_INST_WORDS, type PaintList } from './paint-list.ts';
 import { plan } from './plan.ts';
 import { BLUR_WGSL, COMMON_WGSL, GLASS_WGSL, SHAPE_WGSL } from './shaders.ts';
+import { TextAtlas } from './text-atlas.ts';
 
 // rust-glass's chain depth: the glass shader reads levels 0 to 5.
 const MIPS = 6;
 // Globals: size, texture size, light, time, ppp and quality, padded to 16 bytes.
 const GLOBALS_BYTES = 48;
-// One empty mask; the shader skips mask 0, but a storage binding cannot be empty.
-const MASK_BYTES = 64;
+// A frame without masks still binds one; the shaders never read it, as mask 0 is none.
+const NO_MASKS = new Float32Array(MASK_WORDS);
 const SCENE_FORMAT: GPUTextureFormat = 'rgba8unorm';
 
 // The flag values from the WebGPU spec. TypeScript's DOM library types the flags but does not declare these globals.
@@ -73,7 +76,10 @@ export class Renderer {
   private readonly context: GPUCanvasContext;
   private readonly sampler: GPUSampler;
   private readonly globals: GPUBuffer;
-  private readonly masks: GPUBuffer;
+  private readonly masks: Storage;
+  /** Measures and rasterizes text. Set it as a paint list's {@link PaintList.glyphs}. */
+  readonly text = new TextAtlas();
+  private readonly atlas: GPUTexture;
   private readonly glasses: Storage;
   private readonly glassShapes: Storage;
   private readonly shapes: Storage;
@@ -84,7 +90,7 @@ export class Renderer {
   private readonly presentPipeline: GPURenderPipeline;
   private readonly glassPipeline: GPURenderPipeline;
   private readonly shapePipeline: GPURenderPipeline;
-  // Glyphs, sprites and images are not ported yet; the shape shader still binds a texture for each.
+  // Sprites and images are not ported yet; the shape shader still binds a texture for each.
   private readonly blank: GPUTexture;
   private readonly atlasGroup: GPUBindGroup;
   private readonly imageGroup: GPUBindGroup;
@@ -122,7 +128,7 @@ export class Renderer {
       magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear', addressModeU: 'clamp-to-edge', addressModeV: 'clamp-to-edge',
     });
     this.globals = device.createBuffer({ size: GLOBALS_BYTES, usage: BUFFER.UNIFORM | BUFFER.COPY_DST });
-    this.masks = device.createBuffer({ size: MASK_BYTES, usage: BUFFER.STORAGE });
+    this.masks = new Storage(device, MASK_WORDS * 4 * 8);
     this.glasses = new Storage(device, GLASS_WORDS * 4 * 16);
     this.glassShapes = new Storage(device, SHAPE_WORDS * 4 * 16);
     this.shapes = new Storage(device, SHAPE_INST_WORDS * 4 * 64);
@@ -186,7 +192,13 @@ export class Renderer {
 
     this.blank = device.createTexture({ label: 'blank', size: [1, 1], format: 'rgba8unorm', usage: TEXTURE.TEXTURE_BINDING });
     const blankView = this.blank.createView();
-    this.atlasGroup = device.createBindGroup({ layout: twoTextures, entries: [{ binding: 0, resource: blankView }, { binding: 1, resource: blankView }] });
+    this.atlas = device.createTexture({
+      label: 'glyphs', size: [this.text.size, this.text.size], format: 'rgba8unorm',
+      usage: TEXTURE.TEXTURE_BINDING | TEXTURE.COPY_DST | TEXTURE.RENDER_ATTACHMENT,
+    });
+    this.atlasGroup = device.createBindGroup({
+      layout: twoTextures, entries: [{ binding: 0, resource: this.atlas.createView() }, { binding: 1, resource: blankView }],
+    });
     this.imageGroup = device.createBindGroup({ layout: oneTexture, entries: [{ binding: 0, resource: blankView }] });
   }
 
@@ -206,6 +218,7 @@ export class Renderer {
     const p = plan({ commands: paint.commands(), shapes: paint.shapes(), glasses: paint.glass.glasses(), glassShapes: paint.glass.shapes() }, width, height);
     this.glassPasses = p.passes.filter(x => x.hasGlass).length;
     this.upload(paint, p.glassOrder, p.shapeOrder);
+    this.text.upload(device, this.atlas);
 
     const encoder = device.createCommandEncoder();
     const frame = { texture: this.frameTexture! };
@@ -262,8 +275,9 @@ export class Renderer {
     this.scene?.destroy();
     this.frameTexture?.destroy();
     this.blank.destroy();
+    this.atlas.destroy();
     this.globals.destroy();
-    this.masks.destroy();
+    this.masks.buffer.destroy();
     this.glasses.buffer.destroy();
     this.glassShapes.buffer.destroy();
     this.shapes.buffer.destroy();
@@ -288,19 +302,21 @@ export class Renderer {
     const glassReplaced = this.glasses.write(reorder(paint.glass.glasses(), glassOrder, GLASS_WORDS, this.orderedGlass));
     const glassShapesReplaced = this.glassShapes.write(paint.glass.shapes());
     const shapesReplaced = this.shapes.write(reorder(paint.shapes(), shapeOrder, SHAPE_INST_WORDS, this.orderedShapes));
+    const masks = paint.masks();
+    const masksReplaced = this.masks.write(masks.length ? masks : NO_MASKS);
     const common = (buffer: GPUBuffer): GPUBindGroupEntry[] => [
       { binding: 0, resource: { buffer: this.globals } },
-      { binding: 1, resource: { buffer: this.masks } },
+      { binding: 1, resource: { buffer: this.masks.buffer } },
       { binding: 2, resource: this.sampler },
       { binding: 3, resource: { buffer } },
     ];
-    if (!this.glassGroup || glassReplaced || glassShapesReplaced) {
+    if (!this.glassGroup || glassReplaced || glassShapesReplaced || masksReplaced) {
       this.glassGroup = this.device.createBindGroup({
         layout: this.glassLayout,
         entries: [...common(this.glasses.buffer), { binding: 4, resource: { buffer: this.glassShapes.buffer } }],
       });
     }
-    if (!this.shapeGroup || shapesReplaced) {
+    if (!this.shapeGroup || shapesReplaced || masksReplaced) {
       this.shapeGroup = this.device.createBindGroup({ layout: this.shapeLayout, entries: common(this.shapes.buffer) });
     }
   }

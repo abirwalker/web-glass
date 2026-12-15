@@ -1,12 +1,14 @@
 /**
- * What a frame draws, in order: shapes and glass. Ported from rust-glass's `Painter` (paint.rs).
- * Shapes are packed in the shape shader's `Shape` layout, glass through {@link GlassList}.
- * Positions are in points; the list scales them to pixels.
+ * What a frame draws, in order: shapes, text and glass, with masks. Ported from rust-glass's
+ * `Painter` (paint.rs). Shapes are packed in the shape shader's `Shape` layout, glass through
+ * {@link GlassList}, masks in the shaders' `Mask` layout. Positions are in points; the list
+ * scales them to pixels.
  */
 import { Color } from '../color.ts';
 import { Rect, vec2, type Vec2 } from '../geometry.ts';
 import { Corner, type Glass } from '../material.ts';
 import { GlassList, type GlassSettings } from './glass-list.ts';
+import type { GlyphSource, TextLayout } from './text.ts';
 
 /** 32 bit words in one `Shape` of the shape shader: 112 bytes. */
 export const SHAPE_INST_WORDS = 28;
@@ -14,6 +16,17 @@ export const SHAPE_INST_WORDS = 28;
 export const SHAPE_INST_FIELD = {
   rect: 0, uv: 4, color: 8, color2: 12, radius: 16, stroke: 18, soft: 19, clip: 20, kind: 24, mask: 25, power: 26,
 } as const;
+/** 32 bit words in one `Mask` of the shaders: 64 bytes. */
+export const MASK_WORDS = 16;
+
+/** Fades at the edges of a mask, in points. */
+export interface Feather {
+  readonly left?: number;
+  readonly top?: number;
+  readonly right?: number;
+  readonly bottom?: number;
+}
+
 /** The shape kinds of the shader. */
 export const ShapeKind = { RRECT: 0, GLYPH: 1, SPRITE: 2, IMAGE: 3, ARC: 4, LINE: 5 } as const;
 
@@ -32,6 +45,13 @@ export class PaintList {
   clip: Rect = Rect.EVERYTHING;
   /** Opacity applied to everything added. */
   opacity = 1;
+  /** The mask applied to everything added, from {@link PaintList.addMask}. 0 is none. */
+  mask = 0;
+  /** Where {@link PaintList.text} gets its glyphs. The renderer's atlas, usually. */
+  glyphs: GlyphSource | null = null;
+  private maskData = new ArrayBuffer(MASK_WORDS * 4 * 8);
+  /** Masks added since {@link PaintList.begin}. */
+  maskCount = 0;
   private shapeData = new ArrayBuffer(SHAPE_INST_WORDS * 4 * 64);
   /** Shapes added since {@link PaintList.begin}. */
   shapeCount = 0;
@@ -45,6 +65,8 @@ export class PaintList {
     this.cmds.length = 0;
     this.clip = Rect.EVERYTHING;
     this.opacity = 1;
+    this.mask = 0;
+    this.maskCount = 0;
   }
 
   /** The commands in the order they were added. */
@@ -54,6 +76,78 @@ export class PaintList {
   /** The packed shapes, `shapeCount` of them. */
   shapes(): Float32Array {
     return new Float32Array(this.shapeData, 0, this.shapeCount * SHAPE_INST_WORDS);
+  }
+  /** The packed masks, `maskCount` of them. Mask number `n` is at index `n - 1`. */
+  masks(): Float32Array {
+    return new Float32Array(this.maskData, 0, this.maskCount * MASK_WORDS);
+  }
+
+  /**
+   * Adds a mask and returns its number, for {@link PaintList.withMask}. Paint shows inside
+   * `rect`, or outside with `invert`; `feather` fades its edges. The new mask is combined with
+   * the current one, so content a widget masks for itself still fades at the edge of a scroll area.
+   */
+  addMask(rect: Rect, corner: Corner, invert = false, feather: Feather = {}): number {
+    const s = this.settings.ppp;
+    const [r, n] = Corner.resolve(corner, rect.size());
+    this.maskData = fit(this.maskData, (this.maskCount + 1) * MASK_WORDS * 4);
+    const at = this.maskCount * MASK_WORDS;
+    new Float32Array(this.maskData).set([
+      rect.min.x * s, rect.min.y * s, rect.max.x * s, rect.max.y * s, r.x * s, r.y * s, n, invert ? 1 : 0,
+      (feather.left ?? 0) * s, (feather.top ?? 0) * s, (feather.right ?? 0) * s, (feather.bottom ?? 0) * s,
+    ], at);
+    new Uint32Array(this.maskData).set([this.mask, 0, 0, 0], at + 12);
+    return ++this.maskCount;
+  }
+
+  /** Runs `f` with `mask` applied to everything it adds. */
+  withMask(mask: number, f: () => void) {
+    const old = this.mask;
+    this.mask = mask;
+    try {
+      f();
+    } finally {
+      this.mask = old;
+    }
+  }
+
+  /** Draws `layout` with its top left at `position`. */
+  text(position: Vec2, layout: TextLayout, color: Color) {
+    this.textScaled(position, layout, color, 1, position);
+  }
+
+  /** Draws `layout` centered in `rect`, scaled by `scale` about the center. */
+  textCentered(rect: Rect, layout: TextLayout, color: Color, scale = 1) {
+    const c = rect.center();
+    this.textScaled(vec2(c.x - layout.width / 2, c.y - layout.height / 2), layout, color, scale, c);
+  }
+
+  /**
+   * Draws `layout` scaled about `origin`. It is rasterized close to its final size, so it stays
+   * sharp while a control grows or shrinks.
+   */
+  textScaled(position: Vec2, layout: TextLayout, color: Color, scale: number, origin: Vec2) {
+    if (!this.glyphs || color.a * this.opacity <= 0.002) return;
+    const ppp = this.settings.ppp;
+    const moving = Math.abs(scale - 1) > 1e-3;
+    const want = layout.style.size * ppp * scale;
+    // Half pixel steps, so a growing label reuses a few rasterized sizes.
+    const px = moving ? Math.max(Math.round(want * 2), 2) * 0.5 : layout.style.size * ppp;
+    const residual = moving ? want / px : 1;
+    const e = this.glyphs.entry(layout, px);
+    if (!e) return;
+    // Baselines sit on whole pixels at rest. While scaled, the label moves away from that same
+    // place, so it lands exactly where it rests and never hops by a fraction of a pixel.
+    const about = [origin.x * ppp, origin.y * ppp];
+    const rest = [position.x * ppp, Math.round((position.y + layout.ascent) * ppp)];
+    const at = moving ? [about[0]! + (rest[0]! - about[0]!) * scale, about[1]! + (rest[1]! - about[1]!) * scale] : rest;
+    const minX = at[0]! + e.offset[0] * residual;
+    const minY = at[1]! + e.offset[1] * residual;
+    const s = this.base(Rect.EVERYTHING, color, null);
+    s.rect = [minX, minY, minX + e.size[0] * residual, minY + e.size[1] * residual];
+    s.uv = [...e.uv];
+    s.kind = ShapeKind.GLYPH;
+    this.push(s);
   }
 
   fill(rect: Rect, corner: Corner, color: Color) {
@@ -109,7 +203,7 @@ export class PaintList {
   /** Adds a glass element. */
   addGlass(g: Glass) {
     const before = this.glass.glassCount;
-    this.glass.add(g, this.settings, this.opacity, this.clip);
+    this.glass.add(g, this.settings, this.opacity, this.clip, this.mask);
     if (this.glass.glassCount > before) this.cmds.push({ glass: true, index: before });
   }
 
@@ -144,24 +238,26 @@ export class PaintList {
     const [x0, y0, x1, y1] = s.rect;
     const c = s.clip;
     if (Math.max(x0, x1) + e < c[0] || Math.max(y0, y1) + e < c[1] || Math.min(x0, x1) - e > c[2] || Math.min(y0, y1) - e > c[3]) return;
-    const need = (this.shapeCount + 1) * SHAPE_INST_WORDS * 4;
-    if (need > this.shapeData.byteLength) {
-      const next = new ArrayBuffer(Math.max(need, this.shapeData.byteLength * 2));
-      new Uint8Array(next).set(new Uint8Array(this.shapeData));
-      this.shapeData = next;
-    }
+    this.shapeData = fit(this.shapeData, (this.shapeCount + 1) * SHAPE_INST_WORDS * 4);
     const f = new Float32Array(this.shapeData);
     const at = this.shapeCount * SHAPE_INST_WORDS;
     f.set([...s.rect, ...s.uv, ...s.color.toArray(), ...s.color2.toArray(), ...s.radius, s.stroke, s.soft, ...c], at);
     const u = new Uint32Array(this.shapeData);
     u[at + SHAPE_INST_FIELD.kind] = s.kind;
-    // Masks are not ported yet; 0 is none.
-    u[at + SHAPE_INST_FIELD.mask] = 0;
+    u[at + SHAPE_INST_FIELD.mask] = this.mask;
     f[at + SHAPE_INST_FIELD.power] = s.power;
     f[at + SHAPE_INST_FIELD.power + 1] = 0;
     this.cmds.push({ glass: false, index: this.shapeCount });
     this.shapeCount++;
   }
+}
+
+// `buffer`, or a copy at least twice as large when it holds fewer than `need` bytes.
+function fit(buffer: ArrayBuffer, need: number): ArrayBuffer {
+  if (need <= buffer.byteLength) return buffer;
+  const next = new ArrayBuffer(Math.max(need, buffer.byteLength * 2));
+  new Uint8Array(next).set(new Uint8Array(buffer));
+  return next;
 }
 
 interface Shape {

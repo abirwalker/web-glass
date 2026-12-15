@@ -51,10 +51,11 @@ export class GlassList {
   }
 
   /**
-   * Adds a glass element. `opacity` is that of the layer it is drawn in, and
-   * `clip` a rectangle in points outside which nothing is drawn.
+   * Adds a glass element. `opacity` is that of the layer it is drawn in,
+   * `clip` a rectangle in points outside which nothing is drawn, and `mask`
+   * the number of a mask of the paint list, 0 for none.
    */
-  add(g: Glass, settings: GlassSettings, opacity = 1, clip: Rect = Rect.EVERYTHING) {
+  add(g: Glass, settings: GlassSettings, opacity = 1, clip: Rect = Rect.EVERYTHING, mask = 0) {
     if (g.presence <= 0.001 || g.shapes.length === 0 || opacity <= 0.001) return;
     const s = settings.ppp;
     const m = g.material;
@@ -126,8 +127,7 @@ export class GlassList {
     f.set([m.sideways, m.cornerDispersion, d, m.tintFollow], at + 8);
     u[at + 12] = start;
     u[at + 13] = g.shapes.length;
-    // Masks are not ported yet; 0 is none.
-    u[at + 14] = 0;
+    u[at + 14] = mask;
     f.set([
       g.fuse * s,
       refraction * s, depth * s, m.outerRefraction * k * presence * s, m.outerDepth * k * s,
