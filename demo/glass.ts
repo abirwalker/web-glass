@@ -5,7 +5,7 @@ import { SpringRect, Tuning } from '../src/animation.ts';
 import type { Color } from '../src/color.ts';
 import { Rect, rect, vec2, type Vec2 } from '../src/geometry.ts';
 import { Corner, Glass, glassShape, Material } from '../src/material.ts';
-import { GlassList } from '../src/gpu/glass-list.ts';
+import { PaintList } from '../src/gpu/paint-list.ts';
 import { Renderer } from '../src/gpu/renderer.ts';
 import { Surface, Theme } from '../src/theme.ts';
 import { Slider, type SliderFrame } from '../src/widgets/slider.ts';
@@ -214,18 +214,11 @@ function drawCard(frames: SliderFrame[], toggle: SwitchFrame, kind: SegmentedFra
   p.textBaseline = 'middle';
   p.fillText('Animate backdrop', c.min.x + 24, toggle.track.center().y);
   p.textBaseline = 'alphabetic';
-  capsule(toggle.track, toggle.offColor);
-  capsule(toggle.track, toggle.onColor);
   p.textBaseline = 'alphabetic';
   p.font = '600 14px system-ui, sans-serif';
   p.fillStyle = '#1b1b1f';
   p.fillText('Panel', c.min.x + 24, kind.track.min.y - 6);
   drawSegmented(kind);
-  for (const f of frames) {
-    capsule(f.track, f.trackColor);
-    capsule(f.fill, f.fillColor);
-    for (const t of f.ticks) capsule(t, f.tickColor);
-  }
 }
 
 // The quiet labels show outside the thumb, the loud ones inside it over the face, so the lens bends
@@ -268,7 +261,7 @@ function drawSegmented(f: SegmentedFrame) {
 
 const passInfo = document.querySelector<HTMLElement>('#passes')!;
 let shownPasses = -1;
-const list = new GlassList();
+const drawing = new PaintList();
 const settings = { ppp: 1, glassTint: 0.35, reduceTransparency: false, increaseContrast: false };
 let last = 0;
 let clock = 0;
@@ -286,24 +279,32 @@ function frame(now: number) {
   panel.step(panelTarget, Tuning.SMOOTH, Tuning.SMOOTH, dt);
   settings.ppp = ppp;
   settings.glassTint = theme.glassTint;
-  list.clear();
+  drawing.begin(settings);
   const bar = Rect.fromCenterSize(vec2(width / 2, height - 70), vec2(Math.min(420, width - 40), 60));
-  list.add(Glass.of(bar, Corner.CAPSULE, Material.REGULAR), settings);
-  list.add(Glass.of(Rect.fromCenterSize(vec2(width - 90, 90), vec2(72, 72)), Corner.CAPSULE, Material.CLEAR), settings);
+  drawing.addGlass(Glass.of(bar, Corner.CAPSULE, Material.REGULAR));
+  drawing.addGlass(Glass.of(Rect.fromCenterSize(vec2(width - 90, 90), vec2(72, 72)), Corner.CAPSULE, Material.CLEAR));
   // Two drops of one element fuse where they come close.
   const drops = vec2(width - 160, height / 2);
   const orbit = drops.add(vec2(Math.cos(clock * 0.9) * 90, Math.sin(clock * 0.9) * 40));
-  list.add(Glass.group([
+  drawing.addGlass(Glass.group([
     glassShape(Rect.fromCenterSize(drops, vec2(84, 84)), Corner.CAPSULE),
     glassShape(Rect.fromCenterSize(orbit, vec2(60, 60)), Corner.CAPSULE),
-  ], Material.REGULAR).withFuse(28), settings);
-  for (const f of frames) list.add(f.glass, settings);
-  list.add(toggle.glass, settings);
-  list.add(kind.glass, settings);
-  // Last, so the panel lies on top and refracts the glass it is dragged over.
-  list.add(Glass.of(panel.rect(), 28, PANELS[panelKind.selected]!), settings);
+  ], Material.REGULAR).withFuse(28));
+  // The tracks are shapes drawn by the GPU; each thumb's glass lies over its own track.
+  for (const f of frames) {
+    drawing.fill(f.track, Corner.CAPSULE, f.trackColor);
+    drawing.fill(f.fill, Corner.CAPSULE, f.fillColor);
+    for (const t of f.ticks) drawing.fill(t, Corner.CAPSULE, f.tickColor);
+    drawing.addGlass(f.glass);
+  }
+  drawing.fill(toggle.track, Corner.CAPSULE, toggle.offColor);
+  drawing.fill(toggle.track, Corner.CAPSULE, toggle.onColor);
+  drawing.addGlass(toggle.glass);
+  drawing.addGlass(kind.glass);
+  // Last, so the panel lies on top and refracts everything it is dragged over.
+  drawing.addGlass(Glass.of(panel.rect(), 28, PANELS[panelKind.selected]!));
 
-  renderer.render(backdrop, list, { ppp });
+  renderer.render(backdrop, drawing, { ppp });
   const passes = renderer.passes();
   if (passes !== shownPasses) {
     shownPasses = passes;

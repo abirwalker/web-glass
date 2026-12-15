@@ -1,18 +1,18 @@
 /**
- * A WebGPU renderer for glass over a backdrop, after rust-glass's (gpu/mod.rs). The backdrop goes
- * into a scene texture and a copy of it into the frame. The glass is planned into passes; before
- * each pass the blur shader halves the scene into a mip chain, and the glass shader draws that
- * pass into the frame, reading the chain for its bend and blur. Between passes the frame is
- * copied back into the scene, so later glass refracts the glass below it. The frame then goes to
- * the screen with a dither.
+ * A WebGPU renderer for shapes and glass over a backdrop, after rust-glass's (gpu/mod.rs). The
+ * backdrop image goes into a scene texture and a copy of it into the frame. The paint list is
+ * planned into passes and each pass draws into the frame, shapes with the shape shader and glass
+ * with the glass shader. Before a pass with glass, the frame is copied back into the scene if
+ * anything was drawn since, and the blur shader halves the scene into a mip chain, so the glass
+ * refracts everything below it. The frame then goes to the screen with a dither.
  *
- * Not ported yet: shapes, text and images drawn by the framework itself, masks, captures of only
- * the region behind each pass (the whole frame is copied), damage tracking, half resolution
- * insides and automatic quality.
+ * Not ported yet: text, images, masks, captures of only the region behind each pass (the whole
+ * frame is copied), damage tracking, half resolution insides and automatic quality.
  */
-import { BLUR_WGSL, COMMON_WGSL, GLASS_WGSL } from './shaders.ts';
-import { GLASS_WORDS, SHAPE_WORDS, type GlassList } from './glass-list.ts';
+import { GLASS_WORDS, SHAPE_WORDS } from './glass-list.ts';
+import { SHAPE_INST_WORDS, type PaintList } from './paint-list.ts';
 import { plan } from './plan.ts';
+import { BLUR_WGSL, COMMON_WGSL, GLASS_WGSL, SHAPE_WGSL } from './shaders.ts';
 
 // rust-glass's chain depth: the glass shader reads levels 0 to 5.
 const MIPS = 6;
@@ -27,7 +27,7 @@ const BUFFER = { COPY_DST: 0x8, UNIFORM: 0x40, STORAGE: 0x80 } as const;
 const STAGE = { VERTEX: 0x1, FRAGMENT: 0x2 } as const;
 const TEXTURE = { COPY_SRC: 0x1, COPY_DST: 0x2, TEXTURE_BINDING: 0x4, RENDER_ATTACHMENT: 0x10 } as const;
 
-/** What the renderer draws behind the glass: anything WebGPU can copy from, such as a canvas or a video. */
+/** What the renderer draws behind everything: anything WebGPU can copy from, such as a canvas or a video. */
 export type Backdrop = GPUCopyExternalImageSource;
 
 export interface FrameOptions {
@@ -39,6 +39,34 @@ export interface FrameOptions {
   ppp: number;
 }
 
+/** A storage buffer that grows to fit what is written into it. */
+class Storage {
+  buffer: GPUBuffer;
+  private readonly device: GPUDevice;
+  constructor(device: GPUDevice, size: number) {
+    this.device = device;
+    this.buffer = device.createBuffer({ size, usage: BUFFER.STORAGE | BUFFER.COPY_DST });
+  }
+  /** Writes `data` and returns `true` when the buffer had to be replaced. */
+  write(data: Float32Array): boolean {
+    let replaced = false;
+    if (data.byteLength > this.buffer.size) {
+      this.buffer.destroy();
+      this.buffer = this.device.createBuffer({ size: data.byteLength * 2, usage: BUFFER.STORAGE | BUFFER.COPY_DST });
+      replaced = true;
+    }
+    if (data.byteLength) this.device.queue.writeBuffer(this.buffer, 0, data);
+    return replaced;
+  }
+}
+
+// Copies the records listed in `order` from `all` into `into`, grown as needed, and returns the filled part.
+function reorder(all: Float32Array, order: readonly number[], words: number, into: { data: Float32Array }): Float32Array {
+  if (into.data.length < order.length * words) into.data = new Float32Array(order.length * words * 2);
+  order.forEach((index, at) => into.data.set(all.subarray(index * words, (index + 1) * words), at * words));
+  return into.data.subarray(0, order.length * words);
+}
+
 export class Renderer {
   /** The GPU device, for listening to its errors and loss. */
   readonly device: GPUDevice;
@@ -46,23 +74,32 @@ export class Renderer {
   private readonly sampler: GPUSampler;
   private readonly globals: GPUBuffer;
   private readonly masks: GPUBuffer;
-  private glassBuffer: GPUBuffer;
-  private shapeBuffer: GPUBuffer;
+  private readonly glasses: Storage;
+  private readonly glassShapes: Storage;
+  private readonly shapes: Storage;
   private readonly textureLayout: GPUBindGroupLayout;
   private readonly glassLayout: GPUBindGroupLayout;
+  private readonly shapeLayout: GPUBindGroupLayout;
   private readonly downPipeline: GPURenderPipeline;
   private readonly presentPipeline: GPURenderPipeline;
   private readonly glassPipeline: GPURenderPipeline;
+  private readonly shapePipeline: GPURenderPipeline;
+  // Glyphs, sprites and images are not ported yet; the shape shader still binds a texture for each.
+  private readonly blank: GPUTexture;
+  private readonly atlasGroup: GPUBindGroup;
+  private readonly imageGroup: GPUBindGroup;
   private scene: GPUTexture | null = null;
   private frameTexture: GPUTexture | null = null;
   private frameView: GPUTextureView | null = null;
   private frameGroup: GPUBindGroup | null = null;
-  private ordered = new Float32Array(0);
-  private passCount = 0;
   private levels: GPUTextureView[] = [];
   private levelGroups: GPUBindGroup[] = [];
   private backdropGroup: GPUBindGroup | null = null;
   private glassGroup: GPUBindGroup | null = null;
+  private shapeGroup: GPUBindGroup | null = null;
+  private readonly orderedGlass = { data: new Float32Array(0) };
+  private readonly orderedShapes = { data: new Float32Array(0) };
+  private glassPasses = 0;
 
   /** Asks the browser for a GPU and sets up `canvas` for it. Throws where WebGPU is missing. */
   static async create(canvas: HTMLCanvasElement): Promise<Renderer> {
@@ -86,8 +123,9 @@ export class Renderer {
     });
     this.globals = device.createBuffer({ size: GLOBALS_BYTES, usage: BUFFER.UNIFORM | BUFFER.COPY_DST });
     this.masks = device.createBuffer({ size: MASK_BYTES, usage: BUFFER.STORAGE });
-    this.glassBuffer = this.storage(GLASS_WORDS * 4 * 16);
-    this.shapeBuffer = this.storage(SHAPE_WORDS * 4 * 16);
+    this.glasses = new Storage(device, GLASS_WORDS * 4 * 16);
+    this.glassShapes = new Storage(device, SHAPE_WORDS * 4 * 16);
+    this.shapes = new Storage(device, SHAPE_INST_WORDS * 4 * 64);
 
     this.textureLayout = device.createBindGroupLayout({
       entries: [
@@ -96,21 +134,29 @@ export class Renderer {
       ],
     });
     const both = STAGE.VERTEX | STAGE.FRAGMENT;
+    const common: GPUBindGroupLayoutEntry[] = [
+      { binding: 0, visibility: both, buffer: { type: 'uniform' } },
+      { binding: 1, visibility: both, buffer: { type: 'read-only-storage' } },
+      { binding: 2, visibility: both, sampler: { type: 'filtering' } },
+      { binding: 3, visibility: both, buffer: { type: 'read-only-storage' } },
+    ];
     this.glassLayout = device.createBindGroupLayout({
-      entries: [
-        { binding: 0, visibility: both, buffer: { type: 'uniform' } },
-        { binding: 1, visibility: both, buffer: { type: 'read-only-storage' } },
-        { binding: 2, visibility: both, sampler: { type: 'filtering' } },
-        { binding: 3, visibility: both, buffer: { type: 'read-only-storage' } },
-        { binding: 4, visibility: both, buffer: { type: 'read-only-storage' } },
-      ],
+      entries: [...common, { binding: 4, visibility: both, buffer: { type: 'read-only-storage' } }],
     });
-    const backdropLayout = device.createBindGroupLayout({
+    this.shapeLayout = device.createBindGroupLayout({ entries: common });
+    const oneTexture = device.createBindGroupLayout({
       entries: [{ binding: 0, visibility: STAGE.FRAGMENT, texture: { sampleType: 'float' } }],
+    });
+    const twoTextures = device.createBindGroupLayout({
+      entries: [
+        { binding: 0, visibility: STAGE.FRAGMENT, texture: { sampleType: 'float' } },
+        { binding: 1, visibility: STAGE.FRAGMENT, texture: { sampleType: 'float' } },
+      ],
     });
 
     const blur = device.createShaderModule({ label: 'blur', code: BLUR_WGSL });
     const glass = device.createShaderModule({ label: 'glass', code: COMMON_WGSL + GLASS_WGSL });
+    const shape = device.createShaderModule({ label: 'shape', code: COMMON_WGSL + SHAPE_WGSL });
     const blurLayout = device.createPipelineLayout({ bindGroupLayouts: [this.textureLayout] });
     this.downPipeline = device.createRenderPipeline({
       label: 'downsample', layout: blurLayout,
@@ -122,18 +168,30 @@ export class Renderer {
       vertex: { module: blur, entryPoint: 'vs' },
       fragment: { module: blur, entryPoint: 'present', targets: [{ format }] },
     });
-    // The glass shader writes premultiplied color.
+    // Both shaders write premultiplied color.
     const over: GPUBlendComponent = { srcFactor: 'one', dstFactor: 'one-minus-src-alpha', operation: 'add' };
+    const target: GPUColorTargetState = { format: SCENE_FORMAT, blend: { color: over, alpha: over } };
     this.glassPipeline = device.createRenderPipeline({
-      label: 'glass', layout: device.createPipelineLayout({ bindGroupLayouts: [this.glassLayout, backdropLayout] }),
+      label: 'glass', layout: device.createPipelineLayout({ bindGroupLayouts: [this.glassLayout, oneTexture] }),
       vertex: { module: glass, entryPoint: 'vs' },
-      fragment: { module: glass, entryPoint: 'fs', targets: [{ format: SCENE_FORMAT, blend: { color: over, alpha: over } }] },
+      fragment: { module: glass, entryPoint: 'fs', targets: [target] },
       primitive: { topology: 'triangle-strip' },
     });
+    this.shapePipeline = device.createRenderPipeline({
+      label: 'shape', layout: device.createPipelineLayout({ bindGroupLayouts: [this.shapeLayout, twoTextures, oneTexture] }),
+      vertex: { module: shape, entryPoint: 'vs' },
+      fragment: { module: shape, entryPoint: 'fs', targets: [target] },
+      primitive: { topology: 'triangle-strip' },
+    });
+
+    this.blank = device.createTexture({ label: 'blank', size: [1, 1], format: 'rgba8unorm', usage: TEXTURE.TEXTURE_BINDING });
+    const blankView = this.blank.createView();
+    this.atlasGroup = device.createBindGroup({ layout: twoTextures, entries: [{ binding: 0, resource: blankView }, { binding: 1, resource: blankView }] });
+    this.imageGroup = device.createBindGroup({ layout: oneTexture, entries: [{ binding: 0, resource: blankView }] });
   }
 
-  /** Draws `backdrop` with `list` over it. The canvas must already have its pixel size. */
-  render(backdrop: Backdrop, list: GlassList, options: FrameOptions) {
+  /** Draws `backdrop` with `paint` over it. The canvas must already have its pixel size. */
+  render(backdrop: Backdrop, paint: PaintList, options: FrameOptions) {
     const { device } = this;
     const canvas = this.context.canvas;
     const width = canvas.width;
@@ -145,33 +203,46 @@ export class Renderer {
     const [lx, ly] = options.light ?? [0, -1];
     device.queue.writeBuffer(this.globals, 0, new Float32Array([width, height, width, height, lx, ly, options.time ?? 0, options.ppp, 0, 0, 0, 0]));
     device.queue.copyExternalImageToTexture({ source: backdrop }, { texture: scene, mipLevel: 0 }, [width, height]);
-    const passes = plan(list.glasses(), list.shapes(), list.glassCount, width, height);
-    this.passCount = passes.passes.length;
-    this.upload(list, passes.order);
+    const p = plan({ commands: paint.commands(), shapes: paint.shapes(), glasses: paint.glass.glasses(), glassShapes: paint.glass.shapes() }, width, height);
+    this.glassPasses = p.passes.filter(x => x.hasGlass).length;
+    this.upload(paint, p.glassOrder, p.shapeOrder);
 
     const encoder = device.createCommandEncoder();
     const frame = { texture: this.frameTexture! };
     const level0 = { texture: scene, mipLevel: 0 };
     encoder.copyTextureToTexture(level0, frame, [width, height]);
-    passes.passes.forEach((p, i) => {
-      if (i > 0) encoder.copyTextureToTexture(frame, level0, [width, height]);
-      // Each level is the one above it halved with a tent filter, as rust-glass's chain is.
-      for (let level = 1; level < scene.mipLevelCount; level++) {
-        const down = encoder.beginRenderPass({
-          colorAttachments: [{ view: this.levels[level]!, loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 1] }],
-        });
-        down.setPipeline(this.downPipeline);
-        down.setBindGroup(0, this.levelGroups[level - 1]!);
-        down.draw(3);
-        down.end();
+    // Whether the scene still matches the frame, and whether its blur chain is built.
+    let synced = true;
+    let blurred = false;
+    for (const pass of p.passes) {
+      if (pass.hasGlass) {
+        if (!synced) {
+          encoder.copyTextureToTexture(frame, level0, [width, height]);
+          synced = true;
+          blurred = false;
+        }
+        if (!blurred) {
+          this.blurChain(encoder);
+          blurred = true;
+        }
       }
       const draw = encoder.beginRenderPass({ colorAttachments: [{ view: this.frameView!, loadOp: 'load', storeOp: 'store' }] });
-      draw.setPipeline(this.glassPipeline);
-      draw.setBindGroup(0, this.glassGroup!);
-      draw.setBindGroup(1, this.backdropGroup!);
-      draw.draw(4, p.count, 0, p.start);
+      for (const run of pass.runs) {
+        if (run.glass) {
+          draw.setPipeline(this.glassPipeline);
+          draw.setBindGroup(0, this.glassGroup!);
+          draw.setBindGroup(1, this.backdropGroup!);
+        } else {
+          draw.setPipeline(this.shapePipeline);
+          draw.setBindGroup(0, this.shapeGroup!);
+          draw.setBindGroup(1, this.atlasGroup);
+          draw.setBindGroup(2, this.imageGroup);
+        }
+        draw.draw(4, run.count, 0, run.start);
+      }
       draw.end();
-    });
+      synced = false;
+    }
     const present = encoder.beginRenderPass({
       colorAttachments: [{ view: this.context.getCurrentTexture().createView(), loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 1] }],
     });
@@ -182,56 +253,55 @@ export class Renderer {
     device.queue.submit([encoder.finish()]);
   }
 
-  /** Passes the last frame drew its glass in. Each pass after the first copies the frame back and blurs it again. */
+  /** Passes with glass in the last frame. Each one after the first copies the frame back and blurs it again. */
   passes(): number {
-    return this.passCount;
+    return this.glassPasses;
   }
 
   destroy() {
     this.scene?.destroy();
     this.frameTexture?.destroy();
+    this.blank.destroy();
     this.globals.destroy();
     this.masks.destroy();
-    this.glassBuffer.destroy();
-    this.shapeBuffer.destroy();
+    this.glasses.buffer.destroy();
+    this.glassShapes.buffer.destroy();
+    this.shapes.buffer.destroy();
     this.device.destroy();
   }
 
-  private storage(size: number): GPUBuffer {
-    return this.device.createBuffer({ size, usage: BUFFER.STORAGE | BUFFER.COPY_DST });
+  // Each level is the one above it halved with a tent filter, as rust-glass's chain is.
+  private blurChain(encoder: GPUCommandEncoder) {
+    for (let level = 1; level < this.levels.length; level++) {
+      const down = encoder.beginRenderPass({
+        colorAttachments: [{ view: this.levels[level]!, loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 1] }],
+      });
+      down.setPipeline(this.downPipeline);
+      down.setBindGroup(0, this.levelGroups[level - 1]!);
+      down.draw(3);
+      down.end();
+    }
   }
 
-  // The glass in draw order, so each pass draws one run of instances.
-  private upload(list: GlassList, order: readonly number[]) {
-    const all = list.glasses();
-    if (this.ordered.length < order.length * GLASS_WORDS) this.ordered = new Float32Array(order.length * GLASS_WORDS * 2);
-    order.forEach((index, at) => this.ordered.set(all.subarray(index * GLASS_WORDS, (index + 1) * GLASS_WORDS), at * GLASS_WORDS));
-    const glasses = this.ordered.subarray(0, order.length * GLASS_WORDS);
-    const shapes = list.shapes();
-    let regroup = !this.glassGroup;
-    if (glasses.byteLength > this.glassBuffer.size) {
-      this.glassBuffer.destroy();
-      this.glassBuffer = this.storage(glasses.byteLength * 2);
-      regroup = true;
-    }
-    if (shapes.byteLength > this.shapeBuffer.size) {
-      this.shapeBuffer.destroy();
-      this.shapeBuffer = this.storage(shapes.byteLength * 2);
-      regroup = true;
-    }
-    if (glasses.byteLength) this.device.queue.writeBuffer(this.glassBuffer, 0, glasses);
-    if (shapes.byteLength) this.device.queue.writeBuffer(this.shapeBuffer, 0, shapes);
-    if (regroup) {
+  // Everything in draw order, so each run of a pass is one range of instances.
+  private upload(paint: PaintList, glassOrder: readonly number[], shapeOrder: readonly number[]) {
+    const glassReplaced = this.glasses.write(reorder(paint.glass.glasses(), glassOrder, GLASS_WORDS, this.orderedGlass));
+    const glassShapesReplaced = this.glassShapes.write(paint.glass.shapes());
+    const shapesReplaced = this.shapes.write(reorder(paint.shapes(), shapeOrder, SHAPE_INST_WORDS, this.orderedShapes));
+    const common = (buffer: GPUBuffer): GPUBindGroupEntry[] => [
+      { binding: 0, resource: { buffer: this.globals } },
+      { binding: 1, resource: { buffer: this.masks } },
+      { binding: 2, resource: this.sampler },
+      { binding: 3, resource: { buffer } },
+    ];
+    if (!this.glassGroup || glassReplaced || glassShapesReplaced) {
       this.glassGroup = this.device.createBindGroup({
         layout: this.glassLayout,
-        entries: [
-          { binding: 0, resource: { buffer: this.globals } },
-          { binding: 1, resource: { buffer: this.masks } },
-          { binding: 2, resource: this.sampler },
-          { binding: 3, resource: { buffer: this.glassBuffer } },
-          { binding: 4, resource: { buffer: this.shapeBuffer } },
-        ],
+        entries: [...common(this.glasses.buffer), { binding: 4, resource: { buffer: this.glassShapes.buffer } }],
       });
+    }
+    if (!this.shapeGroup || shapesReplaced) {
+      this.shapeGroup = this.device.createBindGroup({ layout: this.shapeLayout, entries: common(this.shapes.buffer) });
     }
   }
 
