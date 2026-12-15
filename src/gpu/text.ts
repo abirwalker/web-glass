@@ -36,8 +36,12 @@ export interface AtlasEntry {
 /** Measures labels and hands out their place in the atlas. */
 export interface GlyphSource {
   layout(text: string, style: TextStyle): TextLayout;
-  /** The label rasterized with its font at `px` pixels, or `null` while the atlas is full. */
-  entry(layout: TextLayout, px: number): AtlasEntry | null;
+  /**
+   * The label rasterized with its font at `px` pixels, or `null` while the atlas is full. The
+   * browser smooths dark text on light differently from light text on dark, so `dark` picks the
+   * raster that matches how the label is shown.
+   */
+  entry(layout: TextLayout, px: number, dark: boolean): AtlasEntry | null;
 }
 
 /** The CSS font of `style` at `size` pixels. */

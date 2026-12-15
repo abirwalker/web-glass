@@ -97,11 +97,13 @@ test('masks combine with the current one and mark what is added', () => {
 // Every label is 10 points wide per character and 20 tall with a 15 point ascent, at any size.
 class FakeGlyphs implements GlyphSource {
   sizes: number[] = [];
+  dark: boolean[] = [];
   layout(text: string, style: TextStyle): TextLayout {
     return { text, style, width: text.length * 10, height: 20, ascent: 15 };
   }
-  entry(layout: TextLayout, px: number): AtlasEntry {
+  entry(layout: TextLayout, px: number, dark: boolean): AtlasEntry {
     this.sizes.push(px);
+    this.dark.push(dark);
     const k = px / layout.style.size;
     return { uv: [0, 0, 0.5, 0.5], size: [layout.width * k + 4, 20 * k + 4], offset: [-2, -2 - 15 * k] };
   }
@@ -156,4 +158,15 @@ test('the mask layout matches the shaders', () => {
   assert.equal(Math.ceil(at / 4) * 4, MASK_WORDS);
   // addMask writes rect, radius, power, invert and feather from word 0, then the parent at 12.
   assert.deepEqual(['rect', 'radius', 'power', 'invert', 'feather', 'parent'].map(f => offsets.get(f)), [0, 4, 6, 7, 8, 12]);
+});
+
+test('dark and light text ask for their own raster', () => {
+  const paint = new PaintList();
+  paint.begin(SETTINGS);
+  const glyphs = new FakeGlyphs();
+  paint.glyphs = glyphs;
+  const l = glyphs.layout('Hi', { size: 14 });
+  paint.text(vec2(0, 0), l, Color.hex(0x1b1b1f));
+  paint.text(vec2(0, 0), l, Color.WHITE);
+  assert.deepEqual(glyphs.dark, [true, false]);
 });

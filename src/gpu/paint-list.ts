@@ -134,7 +134,7 @@ export class PaintList {
     // Half pixel steps, so a growing label reuses a few rasterized sizes.
     const px = moving ? Math.max(Math.round(want * 2), 2) * 0.5 : layout.style.size * ppp;
     const residual = moving ? want / px : 1;
-    const e = this.glyphs.entry(layout, px);
+    const e = this.glyphs.entry(layout, px, color.luma() < 0.5);
     if (!e) return;
     // Baselines sit on whole pixels at rest. While scaled, the label moves away from that same
     // place, so it lands exactly where it rests and never hops by a fraction of a pixel.

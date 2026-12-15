@@ -1,7 +1,12 @@
 /**
- * A glyph atlas filled by the browser's 2D canvas: each label is drawn once, white on clear, at
- * the pixel size it is shown at, and packed on shelves. Copied to the GPU with premultiplied
- * alpha, the red channel is the coverage the shape shader reads.
+ * A glyph atlas filled by the browser's 2D canvas: each label is drawn once at the pixel size it
+ * is shown at and packed on shelves, its coverage in the alpha of white pixels. Copied to the GPU
+ * with premultiplied alpha, the red channel is the coverage the shape shader reads.
+ *
+ * The browser smooths text for the colors it is drawn in. Light text is drawn white on clear,
+ * which gives the same coverage as white on black. Dark text drawn that way comes out about half
+ * as heavy again as on a light page, so it is drawn black on white in a scratch canvas and its
+ * coverage read back from the pixels.
  */
 import { cssFont, type AtlasEntry, type GlyphSource, type TextLayout, type TextStyle } from './text.ts';
 
@@ -19,6 +24,8 @@ export class TextAtlas implements GlyphSource {
   readonly size = SIZE;
   private readonly canvas = new OffscreenCanvas(SIZE, SIZE);
   private readonly ctx = this.canvas.getContext('2d', { willReadFrequently: false })!;
+  private readonly scratch = new OffscreenCanvas(256, 64);
+  private readonly scratchCtx = this.scratch.getContext('2d', { willReadFrequently: true })!;
   private readonly layouts = new Map<string, TextLayout>();
   private readonly entries = new Map<string, AtlasEntry>();
   private shelves: Shelf[] = [];
@@ -39,9 +46,9 @@ export class TextAtlas implements GlyphSource {
     return l;
   }
 
-  entry(layout: TextLayout, px: number): AtlasEntry | null {
+  entry(layout: TextLayout, px: number, dark: boolean): AtlasEntry | null {
     const font = cssFont(layout.style, px);
-    const key = `${font}|${layout.text}`;
+    const key = `${dark ? 'd' : 'l'}|${font}|${layout.text}`;
     const known = this.entries.get(key);
     if (known) return known;
     const ctx = this.ctx;
@@ -56,9 +63,12 @@ export class TextAtlas implements GlyphSource {
     }
     const [x, y] = at;
     const ascent = Math.ceil(m.fontBoundingBoxAscent);
-    ctx.fillStyle = '#fff';
-    ctx.textBaseline = 'alphabetic';
-    ctx.fillText(layout.text, x + PAD, y + PAD + ascent);
+    if (dark) this.drawDark(layout.text, font, x, y, w, h, ascent);
+    else {
+      ctx.fillStyle = '#fff';
+      ctx.textBaseline = 'alphabetic';
+      ctx.fillText(layout.text, x + PAD, y + PAD + ascent);
+    }
     this.dirty.push([x, y, w, h]);
     const e: AtlasEntry = {
       uv: [x / SIZE, y / SIZE, (x + w) / SIZE, (y + h) / SIZE],
@@ -89,6 +99,28 @@ export class TextAtlas implements GlyphSource {
       this.bottom = 0;
       this.full = false;
     }
+  }
+
+  // Black on white in the scratch canvas, then its darkness as the alpha of white in the atlas.
+  private drawDark(text: string, font: string, x: number, y: number, w: number, h: number, ascent: number) {
+    if (this.scratch.width < w || this.scratch.height < h) {
+      this.scratch.width = Math.max(this.scratch.width, w);
+      this.scratch.height = Math.max(this.scratch.height, h);
+    }
+    const s = this.scratchCtx;
+    s.fillStyle = '#fff';
+    s.fillRect(0, 0, w, h);
+    s.font = font;
+    s.fillStyle = '#000';
+    s.textBaseline = 'alphabetic';
+    s.fillText(text, PAD, PAD + ascent);
+    const pixels = s.getImageData(0, 0, w, h);
+    const p = pixels.data;
+    for (let i = 0; i < p.length; i += 4) {
+      p[i + 3] = 255 - p[i]!;
+      p[i] = p[i + 1] = p[i + 2] = 255;
+    }
+    this.ctx.putImageData(pixels, x, y);
   }
 
   // The first shelf with room and a height close to `h`, or a new one below the others.
