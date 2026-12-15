@@ -1,6 +1,6 @@
-// Glass on WebGPU over a moving 2D canvas backdrop: a thick panel to drag, a regular toolbar, a
-// clear button, two drops that fuse, and sliders, a switch and a segmented control whose thumbs
-// lift into lenses.
+// Glass on WebGPU over a moving 2D canvas backdrop: a glass panel to drag with sliders, a switch
+// and a segmented control on it whose thumbs lift into lenses, a regular toolbar, a clear button
+// and two drops that fuse.
 import { SpringRect, Tuning } from '../src/animation.ts';
 import { Color } from '../src/color.ts';
 import { Rect, rect, vec2, type Vec2 } from '../src/geometry.ts';
@@ -49,7 +49,8 @@ addEventListener('resize', resize);
 resize();
 
 const theme = new Theme();
-const surface = Surface.content(false);
+// The controls sit on light glass.
+const surface = Surface.glass(0);
 const tint = new Slider(theme.glassTint);
 const scenes = new Slider(1, { min: 1, max: 4, step: 1 });
 const sliders = [tint, scenes];
@@ -118,13 +119,12 @@ function drawBackdrop(t: number) {
 }
 
 // The thick panel follows a drag on a spring, so it moves like rust-glass's windows.
-const panel = new SpringRect(rect(80, 90, 340, 220));
-let panelTarget = rect(80, 90, 340, 220);
+const panel = new SpringRect(rect(80, 90, 340, 302));
+let panelTarget = rect(80, 90, 340, 302);
 let drag: Vec2 | null = null;
 
-// A light card with the controls, drawn by web-glass between the glass like any app content.
-const CARD_WIDTH = 340;
-const card = () => rect(460, 90, CARD_WIDTH, 302);
+// The controls are placed from the panel's moving rectangle, so they travel with it.
+const card = () => panel.rect();
 const sliderBox = (i: number) => {
   const c = card();
   return Rect.fromMinSize(vec2(c.min.x + 24, c.min.y + 44 + i * 74), vec2(c.width() - 48, Slider.height(theme)));
@@ -176,8 +176,8 @@ const release = (event: PointerEvent) => {
 canvas.addEventListener('pointerup', release);
 canvas.addEventListener('pointercancel', release);
 
-const TEXT = Color.hex(0x1b1b1f);
-const VALUE = Color.hex(0x56565c);
+const TEXT = surface.textColor();
+const VALUE = surface.secondaryColor();
 const label = (text: string, weight = 600) => renderer.text.layout(text, { size: 14, weight });
 // Text whose baseline is at `baseline`, starting at `x` or ending there with `alignEnd`.
 function caption(d: PaintList, text: string, x: number, baseline: number, color = TEXT, weight = 600, alignEnd = false) {
@@ -187,7 +187,6 @@ function caption(d: PaintList, text: string, x: number, baseline: number, color 
 
 function drawCard(d: PaintList, frames: SliderFrame[], toggle: SwitchFrame, kind: SegmentedFrame) {
   const c = card();
-  d.fill(c, 22, Color.rgba(250 / 255, 250 / 255, 252 / 255, 0.94));
   const values = [`${Math.round(tint.value * 100)}%`, `${scenes.value} of 4`];
   ['Glass tint', 'Backdrop'].forEach((name, i) => {
     const box = sliderBox(i);
@@ -234,6 +233,7 @@ let clock = 0;
 function frame(now: number) {
   const dt = last ? Math.min((now - last) / 1000, 0.25) : 1 / 60;
   last = now;
+  panel.step(panelTarget, Tuning.SMOOTH, Tuning.SMOOTH, dt);
   const toggle = animate.frame(switchTrack(), theme, surface, dt, ppp);
   if (animate.on) clock += dt;
   drawBackdrop(clock);
@@ -241,13 +241,10 @@ function frame(now: number) {
   theme.glassTint = tint.value;
   const kind = panelKind.frame(segmentedBox(), theme, surface, dt, ppp);
 
-  panel.step(panelTarget, Tuning.SMOOTH, Tuning.SMOOTH, dt);
   settings.ppp = ppp;
   settings.glassTint = theme.glassTint;
   drawing.begin(settings);
   drawing.glyphs = renderer.text;
-  // The card is page content: first, so the glass around it lies on top.
-  drawCard(drawing, frames, toggle, kind);
   const bar = Rect.fromCenterSize(vec2(width / 2, height - 70), vec2(Math.min(420, width - 40), 60));
   drawing.addGlass(Glass.of(bar, Corner.CAPSULE, Material.REGULAR));
   drawing.addGlass(Glass.of(Rect.fromCenterSize(vec2(width - 90, 90), vec2(72, 72)), Corner.CAPSULE, Material.CLEAR));
@@ -258,8 +255,9 @@ function frame(now: number) {
     glassShape(Rect.fromCenterSize(drops, vec2(84, 84)), Corner.CAPSULE),
     glassShape(Rect.fromCenterSize(orbit, vec2(60, 60)), Corner.CAPSULE),
   ], Material.REGULAR).withFuse(28));
-  // Last, so the panel lies on top and refracts everything it is dragged over.
+  // Last, so the panel lies on top and refracts everything it is dragged over, with its controls on it.
   drawing.addGlass(Glass.of(panel.rect(), 28, PANELS[panelKind.selected]!));
+  drawCard(drawing, frames, toggle, kind);
 
   renderer.render(backdrop, drawing, { ppp });
   const passes = renderer.passes();
