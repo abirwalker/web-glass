@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { Color } from '../color.ts';
 import { rect, vec2 } from '../geometry.ts';
 import { Corner, Glass, glassShape, Material } from '../material.ts';
-import { GLASS_WORDS, GlassList, SHAPE_WORDS, type GlassSettings } from './glass-list.ts';
+import { GLASS_FIELD, GLASS_WORDS, GlassList, SHAPE_FIELD, SHAPE_WORDS, type GlassSettings } from './glass-list.ts';
 import { GLASS_WGSL } from './shaders.ts';
 
 const SETTINGS: GlassSettings = { ppp: 2, glassTint: 0.35, reduceTransparency: false, increaseContrast: false };
@@ -31,6 +31,14 @@ function layout(name: string): { offsets: Map<string, number>; words: number } {
 test('the packed layouts are the size of the shader structs', () => {
   assert.equal(layout('Glass').words, GLASS_WORDS);
   assert.equal(layout('GShape').words, SHAPE_WORDS);
+});
+
+test('the offsets read on the CPU match the shader structs', () => {
+  const glass = layout('Glass').offsets;
+  const shape = layout('GShape').offsets;
+  const snake = (name: string) => name.replace(/[A-Z]/g, c => `_${c.toLowerCase()}`);
+  for (const [name, at] of Object.entries(GLASS_FIELD)) assert.equal(glass.get(snake(name)), at, name);
+  for (const [name, at] of Object.entries(SHAPE_FIELD)) assert.equal(shape.get(name), at, name);
 });
 
 test('every value lands on its field of the shader struct', () => {

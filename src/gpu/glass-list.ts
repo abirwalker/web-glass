@@ -12,6 +12,11 @@ export const GLASS_WORDS = 52;
 /** 32 bit words in one `GShape` of the shader: 48 bytes. */
 export const SHAPE_WORDS = 12;
 
+/** Word offsets of the `Glass` fields read on the CPU, such as by the pass planner. */
+export const GLASS_FIELD = { bounds: 0, clip: 4, shapeStart: 12, shapeCount: 13, shadowRadius: 41, shadowY: 42 } as const;
+/** Word offsets of the `GShape` fields read on the CPU. */
+export const SHAPE_FIELD = { center: 0, half: 2 } as const;
+
 /** The global settings a glass element is drawn with. */
 export interface GlassSettings {
   /** Physical pixels per point. */
