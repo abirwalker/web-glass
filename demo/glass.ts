@@ -2,7 +2,7 @@
 // clear button, two drops that fuse, and sliders, a switch and a segmented control whose thumbs
 // lift into lenses.
 import { SpringRect, Tuning } from '../src/animation.ts';
-import type { Color } from '../src/color.ts';
+import { Color } from '../src/color.ts';
 import { Rect, rect, vec2, type Vec2 } from '../src/geometry.ts';
 import { Corner, Glass, glassShape, Material } from '../src/material.ts';
 import { PaintList } from '../src/gpu/paint-list.ts';
@@ -54,10 +54,7 @@ const tint = new Slider(theme.glassTint);
 const scenes = new Slider(1, { min: 1, max: 4, step: 1 });
 const sliders = [tint, scenes];
 const animate = new Switch(true);
-const measureLabel = (label: string, size: number) => {
-  paint.font = `600 ${size}px system-ui, sans-serif`;
-  return paint.measureText(label).width;
-};
+const measureLabel = (label: string, size: number) => renderer.text.layout(label, { size, weight: 600 }).width;
 const PANELS = [Material.THICK, Material.REGULAR, Material.CLEAR];
 const panelKind = new Segmented(['Thick', 'Regular', 'Clear'], 0, measureLabel);
 let active: { nudge(direction: 1 | -1): void } = tint;
@@ -125,7 +122,7 @@ const panel = new SpringRect(rect(80, 90, 340, 220));
 let panelTarget = rect(80, 90, 340, 220);
 let drag: Vec2 | null = null;
 
-// A light card with the sliders, drawn into the backdrop like any app content under glass.
+// A light card with the controls, drawn by web-glass between the glass like any app content.
 const CARD_WIDTH = 340;
 const card = () => rect(460, 90, CARD_WIDTH, 302);
 const sliderBox = (i: number) => {
@@ -179,84 +176,53 @@ const release = (event: PointerEvent) => {
 canvas.addEventListener('pointerup', release);
 canvas.addEventListener('pointercancel', release);
 
-const css = (c: Color) => `rgb(${c.r * 255} ${c.g * 255} ${c.b * 255} / ${c.a})`;
-function capsule(r: Rect, color: Color) {
-  paint.fillStyle = css(color);
-  paint.beginPath();
-  paint.roundRect(r.min.x, r.min.y, r.width(), r.height(), Math.min(r.width(), r.height()) / 2);
-  paint.fill();
+const TEXT = Color.hex(0x1b1b1f);
+const VALUE = Color.hex(0x56565c);
+const label = (text: string, weight = 600) => renderer.text.layout(text, { size: 14, weight });
+// Text whose baseline is at `baseline`, starting at `x` or ending there with `alignEnd`.
+function caption(d: PaintList, text: string, x: number, baseline: number, color = TEXT, weight = 600, alignEnd = false) {
+  const l = label(text, weight);
+  d.text(vec2(alignEnd ? x - l.width : x, baseline - l.ascent), l, color);
 }
-function drawCard(frames: SliderFrame[], toggle: SwitchFrame, kind: SegmentedFrame) {
+
+function drawCard(d: PaintList, frames: SliderFrame[], toggle: SwitchFrame, kind: SegmentedFrame) {
   const c = card();
-  const p = paint;
-  p.fillStyle = 'rgb(250 250 252 / 94%)';
-  p.beginPath();
-  p.roundRect(c.min.x, c.min.y, c.width(), c.height(), 22);
-  p.fill();
-  const labels: [string, string][] = [
-    ['Glass tint', `${Math.round(tint.value * 100)}%`],
-    ['Backdrop', `${scenes.value} of 4`],
-  ];
-  labels.forEach(([name, value], i) => {
+  d.fill(c, 22, Color.rgba(250 / 255, 250 / 255, 252 / 255, 0.94));
+  const values = [`${Math.round(tint.value * 100)}%`, `${scenes.value} of 4`];
+  ['Glass tint', 'Backdrop'].forEach((name, i) => {
     const box = sliderBox(i);
-    p.font = '600 14px system-ui, sans-serif';
-    p.fillStyle = '#1b1b1f';
-    p.textAlign = 'left';
-    p.fillText(name, box.min.x, box.min.y - 6);
-    p.font = '400 14px system-ui, sans-serif';
-    p.fillStyle = '#56565c';
-    p.textAlign = 'right';
-    p.fillText(value, box.max.x, box.min.y - 6);
+    caption(d, name, box.min.x, box.min.y - 6);
+    caption(d, values[i]!, box.max.x, box.min.y - 6, VALUE, 400, true);
   });
-  p.textAlign = 'left';
-  p.font = '600 14px system-ui, sans-serif';
-  p.fillStyle = '#1b1b1f';
-  p.textBaseline = 'middle';
-  p.fillText('Animate backdrop', c.min.x + 24, toggle.track.center().y);
-  p.textBaseline = 'alphabetic';
-  p.textBaseline = 'alphabetic';
-  p.font = '600 14px system-ui, sans-serif';
-  p.fillStyle = '#1b1b1f';
-  p.fillText('Panel', c.min.x + 24, kind.track.min.y - 6);
-  drawSegmented(kind);
+  // The tracks are shapes drawn by the GPU; each thumb's glass lies over its own track.
+  for (const f of frames) {
+    d.fill(f.track, Corner.CAPSULE, f.trackColor);
+    d.fill(f.fill, Corner.CAPSULE, f.fillColor);
+    for (const t of f.ticks) d.fill(t, Corner.CAPSULE, f.tickColor);
+    d.addGlass(f.glass);
+  }
+  const name = label('Animate backdrop');
+  d.text(vec2(c.min.x + 24, toggle.track.center().y - name.height / 2), name, TEXT);
+  d.fill(toggle.track, Corner.CAPSULE, toggle.offColor);
+  d.fill(toggle.track, Corner.CAPSULE, toggle.onColor);
+  d.addGlass(toggle.glass);
+  caption(d, 'Panel', c.min.x + 24, kind.track.min.y - 6);
+  drawSegmented(d, kind);
 }
 
 // The quiet labels show outside the thumb, the loud ones inside it over the face, so the lens bends
 // the chosen label as it moves.
-function drawSegmented(f: SegmentedFrame) {
-  const p = paint;
-  const t = f.thumb;
-  const r = Math.min(t.width(), t.height()) / 2;
-  capsule(f.track, f.trackColor);
-  p.textAlign = 'center';
-  p.textBaseline = 'middle';
-  p.save();
-  p.beginPath();
-  p.rect(f.track.min.x - 40, f.track.min.y - 40, f.track.width() + 80, f.track.height() + 80);
-  p.roundRect(t.min.x, t.min.y, t.width(), t.height(), r);
-  p.clip('evenodd');
-  p.font = `500 ${f.fontSize}px system-ui, sans-serif`;
-  p.fillStyle = css(f.quietColor);
-  f.cells.forEach((cell, i) => p.fillText(panelKind.labels[i]!, cell.center().x, cell.center().y));
-  p.restore();
-  capsule(t, f.faceColor);
-  p.save();
-  p.beginPath();
-  p.roundRect(t.min.x, t.min.y, t.width(), t.height(), r);
-  p.clip();
-  p.font = `600 ${f.fontSize}px system-ui, sans-serif`;
-  p.fillStyle = css(f.loudColor);
-  f.cells.forEach((cell, i) => {
-    const c = cell.center();
-    p.save();
-    p.translate(c.x, c.y);
-    p.scale(f.grow, f.grow);
-    p.fillText(panelKind.labels[i]!, 0, 0);
-    p.restore();
+function drawSegmented(d: PaintList, f: SegmentedFrame) {
+  d.fill(f.track, Corner.CAPSULE, f.trackColor);
+  const labels = panelKind.labels;
+  d.withMask(d.addMask(f.thumb, Corner.CAPSULE, true), () => {
+    f.cells.forEach((cell, i) => d.textCentered(cell, renderer.text.layout(labels[i]!, { size: f.fontSize, weight: 500 }), f.quietColor));
   });
-  p.restore();
-  p.textAlign = 'left';
-  p.textBaseline = 'alphabetic';
+  d.fill(f.thumb, Corner.CAPSULE, f.faceColor);
+  d.withMask(d.addMask(f.thumb, Corner.CAPSULE), () => {
+    f.cells.forEach((cell, i) => d.textCentered(cell, renderer.text.layout(labels[i]!, { size: f.fontSize, weight: 600 }), f.loudColor, f.grow));
+  });
+  d.addGlass(f.glass);
 }
 
 const passInfo = document.querySelector<HTMLElement>('#passes')!;
@@ -274,12 +240,14 @@ function frame(now: number) {
   const frames = sliders.map((s, i) => s.frame(sliderBox(i), theme, surface, dt, ppp));
   theme.glassTint = tint.value;
   const kind = panelKind.frame(segmentedBox(), theme, surface, dt, ppp);
-  drawCard(frames, toggle, kind);
 
   panel.step(panelTarget, Tuning.SMOOTH, Tuning.SMOOTH, dt);
   settings.ppp = ppp;
   settings.glassTint = theme.glassTint;
   drawing.begin(settings);
+  drawing.glyphs = renderer.text;
+  // The card is page content: first, so the glass around it lies on top.
+  drawCard(drawing, frames, toggle, kind);
   const bar = Rect.fromCenterSize(vec2(width / 2, height - 70), vec2(Math.min(420, width - 40), 60));
   drawing.addGlass(Glass.of(bar, Corner.CAPSULE, Material.REGULAR));
   drawing.addGlass(Glass.of(Rect.fromCenterSize(vec2(width - 90, 90), vec2(72, 72)), Corner.CAPSULE, Material.CLEAR));
@@ -290,17 +258,6 @@ function frame(now: number) {
     glassShape(Rect.fromCenterSize(drops, vec2(84, 84)), Corner.CAPSULE),
     glassShape(Rect.fromCenterSize(orbit, vec2(60, 60)), Corner.CAPSULE),
   ], Material.REGULAR).withFuse(28));
-  // The tracks are shapes drawn by the GPU; each thumb's glass lies over its own track.
-  for (const f of frames) {
-    drawing.fill(f.track, Corner.CAPSULE, f.trackColor);
-    drawing.fill(f.fill, Corner.CAPSULE, f.fillColor);
-    for (const t of f.ticks) drawing.fill(t, Corner.CAPSULE, f.tickColor);
-    drawing.addGlass(f.glass);
-  }
-  drawing.fill(toggle.track, Corner.CAPSULE, toggle.offColor);
-  drawing.fill(toggle.track, Corner.CAPSULE, toggle.onColor);
-  drawing.addGlass(toggle.glass);
-  drawing.addGlass(kind.glass);
   // Last, so the panel lies on top and refracts everything it is dragged over.
   drawing.addGlass(Glass.of(panel.rect(), 28, PANELS[panelKind.selected]!));
 
