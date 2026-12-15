@@ -266,6 +266,8 @@ function drawSegmented(f: SegmentedFrame) {
   p.textBaseline = 'alphabetic';
 }
 
+const passInfo = document.querySelector<HTMLElement>('#passes')!;
+let shownPasses = -1;
 const list = new GlassList();
 const settings = { ppp: 1, glassTint: 0.35, reduceTransparency: false, increaseContrast: false };
 let last = 0;
@@ -285,7 +287,6 @@ function frame(now: number) {
   settings.ppp = ppp;
   settings.glassTint = theme.glassTint;
   list.clear();
-  list.add(Glass.of(panel.rect(), 28, PANELS[panelKind.selected]!), settings);
   const bar = Rect.fromCenterSize(vec2(width / 2, height - 70), vec2(Math.min(420, width - 40), 60));
   list.add(Glass.of(bar, Corner.CAPSULE, Material.REGULAR), settings);
   list.add(Glass.of(Rect.fromCenterSize(vec2(width - 90, 90), vec2(72, 72)), Corner.CAPSULE, Material.CLEAR), settings);
@@ -299,8 +300,15 @@ function frame(now: number) {
   for (const f of frames) list.add(f.glass, settings);
   list.add(toggle.glass, settings);
   list.add(kind.glass, settings);
+  // Last, so the panel lies on top and refracts the glass it is dragged over.
+  list.add(Glass.of(panel.rect(), 28, PANELS[panelKind.selected]!), settings);
 
   renderer.render(backdrop, list, { ppp });
+  const passes = renderer.passes();
+  if (passes !== shownPasses) {
+    shownPasses = passes;
+    passInfo.textContent = `Glass drawn in ${passes} ${passes === 1 ? 'pass' : 'passes'}`;
+  }
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
