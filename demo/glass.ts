@@ -12,7 +12,7 @@ import { Surface, Theme } from '../src/theme.ts';
 import { Slider, type SliderFrame } from '../src/widgets/slider.ts';
 import { Switch, type SwitchFrame } from '../src/widgets/switch.ts';
 import { Segmented, type SegmentedFrame } from '../src/widgets/segmented.ts';
-import { Button, type ButtonFrame } from '../src/widgets/button.ts';
+import { Button, buttonContent, type ButtonFrame } from '../src/widgets/button.ts';
 
 const canvas = document.querySelector<HTMLCanvasElement>('#glass')!;
 const backdrop = document.createElement('canvas');
@@ -162,9 +162,9 @@ const segmentedBox = () => {
 };
 
 // One of each kind over the backdrop, each with a real action.
-const nextScene = new Button('Next backdrop');
-const pause = new Button('Pause', { kind: 'prominent' });
-const reset = new Button('Reset panel', { kind: 'clear' });
+const nextScene = new Button('Next backdrop', { icon: 'Photo' });
+const pause = new Button('Pause', { kind: 'prominent', icon: 'Pause' });
+const reset = new Button('Reset panel', { kind: 'clear', icon: 'Window' });
 const buttons: [Button, () => void][] = [
   [nextScene, () => scenes.value = scenes.value % SCENES + 1],
   [pause, () => animate.toggle()],
@@ -276,7 +276,10 @@ function drawSegmented(d: PaintList, f: SegmentedFrame) {
 function drawButton(d: PaintList, b: Button, f: ButtonFrame) {
   for (const c of f.fills) d.fill(f.rect, f.corner, c);
   if (f.glass) d.addGlass(f.glass);
-  d.textCentered(f.rect, renderer.text.layout(b.label, { size: f.fontSize, weight: 600 }), f.labelColor, f.labelScale);
+  const label = renderer.text.layout(b.label, { size: f.fontSize, weight: 600 });
+  const at = buttonContent(f, label.width);
+  if (f.icon) d.icon(at.iconCenter, f.iconSize * f.labelScale, f.icon, f.labelColor);
+  d.textCentered(Rect.fromCenterSize(at.labelCenter, vec2(label.width, label.height)), label, f.labelColor, f.labelScale);
 }
 
 const passInfo = document.querySelector<HTMLElement>('#passes')!;
@@ -305,7 +308,7 @@ function frame(now: number) {
   settings.glassTint = theme.glassTint;
   drawing.begin(settings);
   drawing.glyphs = renderer.text;
-  pause.label = animate.on ? 'Pause' : 'Play';
+  pause.label = pause.icon = animate.on ? 'Pause' : 'Play';
   buttonBoxes().forEach((r, i) => {
     const b = buttons[i]![0];
     drawButton(drawing, b, b.frame(r, theme, Surface.content(false), dt, adapter));
