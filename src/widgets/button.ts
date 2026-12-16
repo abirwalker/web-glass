@@ -4,12 +4,14 @@
  * pressed. On a glass surface it is a fill, as glass on glass muddies both.
  *
  * Pass it pointer and key input, call {@link Button.frame} once per frame with its rectangle, and
- * draw what it returns.
+ * draw what it returns. Given an {@link Adapter}, a glass button turns dark with light labels
+ * over dark content.
  */
+import { backdropSurface, newKey, type Adapter } from '../adapt.ts';
 import { Color } from '../color.ts';
 import { Rect, vec2, type Vec2 } from '../geometry.ts';
 import { Corner, Glass, type Material } from '../material.ts';
-import { Surface, type Theme } from '../theme.ts';
+import type { Surface, Theme } from '../theme.ts';
 import { applyPress, Press } from './press.ts';
 
 /**
@@ -62,6 +64,8 @@ export class Button {
   readonly minWidth: number;
   selected: boolean;
   private readonly effect = new Press();
+  // Keeps the button's backdrop measurement from frame to frame.
+  private readonly key = newKey();
   private rect = Rect.NOTHING;
 
   constructor(label: string, options: ButtonOptions = {}) {
@@ -110,7 +114,7 @@ export class Button {
     return this.effect.isHeld();
   }
 
-  frame(rect: Rect, theme: Theme, surface: Surface, dt: number, enabled = true): ButtonFrame {
+  frame(rect: Rect, theme: Theme, surface: Surface, dt: number, adapter: Adapter | null = null, enabled = true): ButtonFrame {
     this.rect = rect;
     const gel = this.effect.frame(rect, theme, dt, enabled ? 1 : 0);
     const accent = theme.accent;
@@ -129,8 +133,9 @@ export class Button {
     let material = this.kind === 'clear' ? theme.clear : theme.regular;
     if (fill) material = tinted(material, fill);
     const g = Glass.of(gel.rect, this.corner, material);
+    const a = adapter?.prepare(this.key, g, true) ?? { darkness: 0, shadowBoost: 0 };
     applyPress(gel, g);
-    return { ...base, fills: [], glass: g, labelColor: fill ? Color.WHITE : Surface.glass(g.darkness).textColor() };
+    return { ...base, fills: [], glass: g, labelColor: fill ? Color.WHITE : backdropSurface(a).textColor() };
   }
 }
 

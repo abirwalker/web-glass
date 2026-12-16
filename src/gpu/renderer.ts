@@ -8,13 +8,17 @@
  *
  * Text comes from {@link TextAtlas}, rasterized by the browser.
  *
+ * Glass with a {@link Glass.statKey} has the backdrop behind it measured; {@link Renderer.takeStats}
+ * hands the results out a frame or two later.
+ *
  * Not ported yet: images and sprites, captures of only the region behind each pass (the whole
  * frame is copied), damage tracking, half resolution insides and automatic quality.
  */
 import { GLASS_WORDS, SHAPE_WORDS } from './glass-list.ts';
 import { MASK_WORDS, SHAPE_INST_WORDS, type PaintList } from './paint-list.ts';
-import { plan } from './plan.ts';
-import { BLUR_WGSL, COMMON_WGSL, GLASS_WGSL, SHAPE_WGSL } from './shaders.ts';
+import { plan, type Plan } from './plan.ts';
+import { BLUR_WGSL, COMMON_WGSL, GLASS_WGSL, SHAPE_WGSL, STATS_WGSL } from './shaders.ts';
+import type { Stat } from '../adapt.ts';
 import { TextAtlas } from './text-atlas.ts';
 
 // rust-glass's chain depth: the glass shader reads levels 0 to 5.
@@ -26,8 +30,16 @@ const NO_MASKS = new Float32Array(MASK_WORDS);
 const SCENE_FORMAT: GPUTextureFormat = 'rgba8unorm';
 
 // The flag values from the WebGPU spec. TypeScript's DOM library types the flags but does not declare these globals.
-const BUFFER = { COPY_DST: 0x8, UNIFORM: 0x40, STORAGE: 0x80 } as const;
-const STAGE = { VERTEX: 0x1, FRAGMENT: 0x2 } as const;
+const BUFFER = { MAP_READ: 0x1, COPY_SRC: 0x4, COPY_DST: 0x8, UNIFORM: 0x40, STORAGE: 0x80 } as const;
+const STAGE = { VERTEX: 0x1, FRAGMENT: 0x2, COMPUTE: 0x4 } as const;
+const MAP_MODE_READ = 0x1;
+// Measured glass elements per frame, and passes that measure; rust-glass has the same limits.
+const MAX_PROBES = 512;
+const MAX_PASSES = 64;
+// Dynamic uniform offsets must be multiples of 256.
+const INFO_STRIDE = 256;
+// Readbacks in flight: a measurement arrives a frame or two after it is made.
+const READBACKS = 3;
 const TEXTURE = { COPY_SRC: 0x1, COPY_DST: 0x2, TEXTURE_BINDING: 0x4, RENDER_ATTACHMENT: 0x10 } as const;
 
 /** What the renderer draws behind everything: anything WebGPU can copy from, such as a canvas or a video. */
@@ -106,6 +118,14 @@ export class Renderer {
   private readonly orderedGlass = { data: new Float32Array(0) };
   private readonly orderedShapes = { data: new Float32Array(0) };
   private glassPasses = 0;
+  private readonly statsPipeline: GPUComputePipeline;
+  private readonly statsLayout: GPUBindGroupLayout;
+  private readonly probes: GPUBuffer;
+  private readonly stats: GPUBuffer;
+  private readonly statsInfo: GPUBuffer;
+  private statsGroup: GPUBindGroup | null = null;
+  private readonly readbacks: { buffer: GPUBuffer; busy: boolean; keys: number[] }[];
+  private measured: Stat[] = [];
 
   /** Asks the browser for a GPU and sets up `canvas` for it. Throws where WebGPU is missing. */
   static async create(canvas: HTMLCanvasElement): Promise<Renderer> {
@@ -200,6 +220,38 @@ export class Renderer {
       layout: twoTextures, entries: [{ binding: 0, resource: this.atlas.createView() }, { binding: 1, resource: blankView }],
     });
     this.imageGroup = device.createBindGroup({ layout: oneTexture, entries: [{ binding: 0, resource: blankView }] });
+
+    this.statsLayout = device.createBindGroupLayout({
+      entries: [
+        { binding: 0, visibility: STAGE.COMPUTE, buffer: { type: 'read-only-storage' } },
+        { binding: 1, visibility: STAGE.COMPUTE, buffer: { type: 'storage' } },
+        { binding: 2, visibility: STAGE.COMPUTE, texture: { sampleType: 'float' } },
+        { binding: 3, visibility: STAGE.COMPUTE, sampler: { type: 'filtering' } },
+        { binding: 4, visibility: STAGE.COMPUTE, buffer: { type: 'uniform', hasDynamicOffset: true, minBindingSize: 32 } },
+      ],
+    });
+    this.statsPipeline = device.createComputePipeline({
+      label: 'stats', layout: device.createPipelineLayout({ bindGroupLayouts: [this.statsLayout] }),
+      compute: { module: device.createShaderModule({ label: 'stats', code: STATS_WGSL }), entryPoint: 'main' },
+    });
+    this.probes = device.createBuffer({ label: 'probes', size: MAX_PROBES * 16, usage: BUFFER.STORAGE | BUFFER.COPY_DST });
+    this.stats = device.createBuffer({ label: 'stats', size: MAX_PROBES * 8, usage: BUFFER.STORAGE | BUFFER.COPY_SRC });
+    this.statsInfo = device.createBuffer({ label: 'stats info', size: MAX_PASSES * INFO_STRIDE, usage: BUFFER.UNIFORM | BUFFER.COPY_DST });
+    this.readbacks = Array.from({ length: READBACKS }, () => ({
+      buffer: device.createBuffer({ label: 'stats readback', size: MAX_PROBES * 8, usage: BUFFER.MAP_READ | BUFFER.COPY_DST }),
+      busy: false,
+      keys: [],
+    }));
+  }
+
+  /**
+   * Measurements of the backdrop behind glass with a {@link Glass.statKey}, made in earlier frames
+   * and not taken yet. Feed them to an {@link Adapter}.
+   */
+  takeStats(): Stat[] {
+    const out = this.measured;
+    this.measured = [];
+    return out;
   }
 
   /** Draws `backdrop` with `paint` over it. The canvas must already have its pixel size. */
@@ -219,6 +271,7 @@ export class Renderer {
     this.glassPasses = p.passes.filter(x => x.hasGlass).length;
     this.upload(paint, p.glassOrder, p.shapeOrder);
     this.text.upload(device, this.atlas);
+    const measure = this.measurePlan(paint, p.glassOrder, p.passes, width, height);
 
     const encoder = device.createCommandEncoder();
     const frame = { texture: this.frameTexture! };
@@ -227,7 +280,7 @@ export class Renderer {
     // Whether the scene still matches the frame, and whether its blur chain is built.
     let synced = true;
     let blurred = false;
-    for (const pass of p.passes) {
+    for (const [passIndex, pass] of p.passes.entries()) {
       if (pass.hasGlass) {
         if (!synced) {
           encoder.copyTextureToTexture(frame, level0, [width, height]);
@@ -237,6 +290,15 @@ export class Renderer {
         if (!blurred) {
           this.blurChain(encoder);
           blurred = true;
+        }
+        // The backdrop of this pass, before its glass is drawn over it.
+        const range = measure.ranges[passIndex];
+        if (range && range.count > 0) {
+          const c = encoder.beginComputePass();
+          c.setPipeline(this.statsPipeline);
+          c.setBindGroup(0, this.statsGroup!, [range.info * INFO_STRIDE]);
+          c.dispatchWorkgroups(range.count);
+          c.end();
         }
       }
       const draw = encoder.beginRenderPass({ colorAttachments: [{ view: this.frameView!, loadOp: 'load', storeOp: 'store' }] });
@@ -263,7 +325,64 @@ export class Renderer {
     present.setBindGroup(0, this.frameGroup!);
     present.draw(3);
     present.end();
+    const slot = measure.keys.length ? this.readbacks.find(r => !r.busy) : undefined;
+    if (slot) encoder.copyBufferToBuffer(this.stats, 0, slot.buffer, 0, measure.keys.length * 8);
     device.queue.submit([encoder.finish()]);
+    if (slot) this.readBack(slot, measure.keys);
+  }
+
+  private readBack(slot: { buffer: GPUBuffer; busy: boolean; keys: number[] }, keys: number[]) {
+    slot.busy = true;
+    slot.keys = keys;
+    slot.buffer.mapAsync(MAP_MODE_READ, 0, keys.length * 8).then(() => {
+      const v = new Float32Array(slot.buffer.getMappedRange(0, keys.length * 8));
+      keys.forEach((key, i) => this.measured.push([key, v[i * 2]!, v[i * 2 + 1]!]));
+      slot.buffer.unmap();
+      slot.busy = false;
+    }, () => {
+      // The device was lost or destroyed; the measurement is simply skipped.
+      slot.busy = false;
+    });
+  }
+
+  // Which probes each pass measures, uploaded as one list with a range per pass.
+  private measurePlan(
+    paint: PaintList, glassOrder: readonly number[], passes: Plan['passes'], width: number, height: number,
+  ): { keys: number[]; ranges: ({ info: number; count: number } | undefined)[] } {
+    const probes = paint.probes();
+    const keys: number[] = [];
+    const ranges: ({ info: number; count: number } | undefined)[] = [];
+    if (!probes.length) return { keys, ranges };
+    const byGlass = new Map(probes.map(p => [p.glass, p]));
+    const rects: number[] = [];
+    const info = new ArrayBuffer(MAX_PASSES * INFO_STRIDE);
+    let infos = 0;
+    for (const pass of passes) {
+      const first = keys.length;
+      if (pass.hasGlass && infos < MAX_PASSES) {
+        for (const run of pass.runs) {
+          if (!run.glass) continue;
+          for (let i = run.start; i < run.start + run.count && keys.length < MAX_PROBES; i++) {
+            const probe = byGlass.get(glassOrder[i]!);
+            if (!probe) continue;
+            keys.push(probe.key);
+            rects.push(...probe.rect);
+          }
+        }
+      }
+      if (keys.length === first) {
+        ranges.push(undefined);
+        continue;
+      }
+      new Float32Array(info, infos * INFO_STRIDE, 4).set([width, height, width, height]);
+      new Uint32Array(info, infos * INFO_STRIDE + 16, 1)[0] = first;
+      ranges.push({ info: infos++, count: keys.length - first });
+    }
+    if (keys.length) {
+      this.device.queue.writeBuffer(this.probes, 0, new Float32Array(rects));
+      this.device.queue.writeBuffer(this.statsInfo, 0, info, 0, infos * INFO_STRIDE);
+    }
+    return { keys, ranges };
   }
 
   /** Passes with glass in the last frame. Each one after the first copies the frame back and blurs it again. */
@@ -281,6 +400,10 @@ export class Renderer {
     this.glasses.buffer.destroy();
     this.glassShapes.buffer.destroy();
     this.shapes.buffer.destroy();
+    this.probes.destroy();
+    this.stats.destroy();
+    this.statsInfo.destroy();
+    for (const r of this.readbacks) r.buffer.destroy();
     this.device.destroy();
   }
 
@@ -343,6 +466,16 @@ export class Renderer {
       usage: TEXTURE.TEXTURE_BINDING | TEXTURE.RENDER_ATTACHMENT | TEXTURE.COPY_SRC | TEXTURE.COPY_DST,
     });
     this.frameView = this.frameTexture.createView();
+    this.statsGroup = this.device.createBindGroup({
+      layout: this.statsLayout,
+      entries: [
+        { binding: 0, resource: { buffer: this.probes } },
+        { binding: 1, resource: { buffer: this.stats } },
+        { binding: 2, resource: scene.createView() },
+        { binding: 3, resource: this.sampler },
+        { binding: 4, resource: { buffer: this.statsInfo, size: 32 } },
+      ],
+    });
     this.frameGroup = this.device.createBindGroup({
       layout: this.textureLayout, entries: [{ binding: 0, resource: this.frameView }, { binding: 1, resource: this.sampler }],
     });

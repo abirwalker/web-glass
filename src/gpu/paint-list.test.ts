@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Color } from '../color.ts';
 import { rect, vec2 } from '../geometry.ts';
-import { Corner } from '../material.ts';
+import { Corner, Glass, Material } from '../material.ts';
 import { MASK_WORDS, PaintList, SHAPE_INST_FIELD, SHAPE_INST_WORDS, ShapeKind } from './paint-list.ts';
 import type { AtlasEntry, GlyphSource, TextLayout, TextStyle } from './text.ts';
 import { COMMON_WGSL, SHAPE_WGSL } from './shaders.ts';
@@ -169,4 +169,14 @@ test('dark and light text ask for their own raster', () => {
   paint.text(vec2(0, 0), l, Color.hex(0x1b1b1f));
   paint.text(vec2(0, 0), l, Color.WHITE);
   assert.deepEqual(glyphs.dark, [true, false]);
+});
+
+test('glass with a stat key is probed at its first shape, in pixels', () => {
+  const paint = new PaintList();
+  paint.begin(SETTINGS);
+  paint.addGlass(Glass.of(rect(0, 0, 10, 10), 4, Material.REGULAR));
+  const g = Glass.of(rect(10, 20, 30, 40), 4, Material.REGULAR);
+  g.statKey = 9;
+  paint.addGlass(g);
+  assert.deepEqual(paint.probes(), [{ key: 9, glass: 1, rect: [20, 40, 80, 120] }]);
 });

@@ -27,6 +27,13 @@ export interface Feather {
   readonly bottom?: number;
 }
 
+/** A glass element to measure the backdrop behind: its key, its index in the glass list, and its first shape's rectangle in pixels. */
+export interface Probe {
+  readonly key: number;
+  readonly glass: number;
+  readonly rect: readonly [number, number, number, number];
+}
+
 /** The shape kinds of the shader. */
 export const ShapeKind = { RRECT: 0, GLYPH: 1, SPRITE: 2, IMAGE: 3, ARC: 4, LINE: 5 } as const;
 
@@ -52,6 +59,7 @@ export class PaintList {
   private maskData = new ArrayBuffer(MASK_WORDS * 4 * 8);
   /** Masks added since {@link PaintList.begin}. */
   maskCount = 0;
+  private probeList: Probe[] = [];
   private shapeData = new ArrayBuffer(SHAPE_INST_WORDS * 4 * 64);
   /** Shapes added since {@link PaintList.begin}. */
   shapeCount = 0;
@@ -67,6 +75,12 @@ export class PaintList {
     this.opacity = 1;
     this.mask = 0;
     this.maskCount = 0;
+    this.probeList = [];
+  }
+
+  /** Glass elements with a {@link Glass.statKey}, whose backdrop the renderer measures. */
+  probes(): readonly Probe[] {
+    return this.probeList;
   }
 
   /** The commands in the order they were added. */
@@ -204,7 +218,14 @@ export class PaintList {
   addGlass(g: Glass) {
     const before = this.glass.glassCount;
     this.glass.add(g, this.settings, this.opacity, this.clip, this.mask);
-    if (this.glass.glassCount > before) this.cmds.push({ glass: true, index: before });
+    if (this.glass.glassCount === before) return;
+    this.cmds.push({ glass: true, index: before });
+    const first = g.shapes[0];
+    if (g.statKey !== null && first) {
+      const s = this.settings.ppp;
+      const r = first.rect;
+      this.probeList.push({ key: g.statKey, glass: before, rect: [r.min.x * s, r.min.y * s, r.max.x * s, r.max.y * s] });
+    }
   }
 
   private base(rect: Rect, color: Color, corner: Corner | null): Shape {
