@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { Color } from '../color.ts';
 import { Rect, vec2 } from '../geometry.ts';
 import { Surface, Theme } from '../theme.ts';
-import { Button, type ButtonFrame } from './button.ts';
+import { Button, buttonContent, type ButtonFrame } from './button.ts';
 
 const theme = new Theme();
 const content = Surface.content(false);
@@ -81,4 +81,17 @@ test('reduced motion keeps the button still, lit where it is pressed', () => {
   for (let i = 0; i < 30; i++) f = b.frame(rect, t, content, 1 / 60);
   assert.equal(f.rect.height(), 36);
   assert.ok(f.glass!.glowAt, 'the light under the pointer still shows the press');
+});
+
+test('an icon goes before the label, and alone it makes the button round', () => {
+  const measure = (label: string) => label.length * 8;
+  const both = new Button('Play', { icon: 'Play' });
+  assert.deepEqual(both.measure(theme, measure), vec2(32 + 17 + 7 + 30, 36));
+  assert.deepEqual(new Button('', { icon: 'Plus' }).measure(theme, measure), vec2(36, 36));
+  const f = run(both, 2);
+  const c = buttonContent(f, 32);
+  // Icon, gap and label are centered together on the button.
+  assert.equal(c.iconCenter.x, rect.center().x - 28 + 8.5);
+  assert.equal(c.labelCenter.x, rect.center().x - 28 + 24 + 16);
+  assert.equal(buttonContent(run(new Button('', { icon: 'Plus' }), 2), 0).iconCenter.x, rect.center().x);
 });

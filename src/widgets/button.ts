@@ -1,6 +1,5 @@
 /**
- * Button, ported from rust-glass's widgets/button.rs, for now with text labels only: icons are
- * not ported. Over content it is glass that swells under the pointer and lights up where it is
+ * Button, ported from rust-glass's widgets/button.rs: a label, an icon, or both. Over content it is glass that swells under the pointer and lights up where it is
  * pressed. On a glass surface it is a fill, as glass on glass muddies both.
  *
  * Pass it pointer and key input, call {@link Button.frame} once per frame with its rectangle, and
@@ -9,6 +8,7 @@
  */
 import { backdropSurface, newKey, type Adapter } from '../adapt.ts';
 import { Color } from '../color.ts';
+import type { Icon } from '../icon.ts';
 import { Rect, vec2, type Vec2 } from '../geometry.ts';
 import { Corner, Glass, type Material } from '../material.ts';
 import type { Surface, Theme } from '../theme.ts';
@@ -26,6 +26,8 @@ export type ButtonSize = 'small' | 'regular' | 'large';
 
 export interface ButtonOptions {
   kind?: ButtonKind;
+  /** Drawn before the label, or alone when the label is empty. */
+  icon?: Icon;
   size?: ButtonSize;
   /** Fill of a `tinted` button. */
   tint?: Color;
@@ -48,6 +50,9 @@ export interface ButtonFrame {
   /** The label is scaled by this about the center of {@link ButtonFrame.rect}. */
   readonly labelScale: number;
   readonly fontSize: number;
+  readonly icon: Icon | null;
+  /** Size of the icon at rest; it grows by {@link ButtonFrame.labelScale} too. */
+  readonly iconSize: number;
   /** Still animating: draw another frame. */
   readonly moving: boolean;
 }
@@ -57,6 +62,7 @@ export type MeasureLabel = (label: string, size: number) => number;
 
 export class Button {
   label: string;
+  icon: Icon | null;
   kind: ButtonKind;
   readonly size: ButtonSize;
   tint: Color | null;
@@ -70,6 +76,7 @@ export class Button {
 
   constructor(label: string, options: ButtonOptions = {}) {
     this.label = label;
+    this.icon = options.icon ?? null;
     this.kind = options.kind ?? 'glass';
     this.size = options.size ?? 'regular';
     this.tint = options.tint ?? null;
@@ -78,18 +85,20 @@ export class Button {
     this.selected = options.selected ?? false;
   }
 
-  /** Height, label size and side padding, in points. */
-  metrics(theme: Theme): { height: number; font: number; pad: number } {
+  /** Height, label size, icon size and side padding, in points. */
+  metrics(theme: Theme): { height: number; font: number; icon: number; pad: number } {
     const h = theme.controlHeight;
-    if (this.size === 'small') return { height: h * 0.8, font: 12, pad: 11 };
-    if (this.size === 'large') return { height: h * 1.36, font: 16, pad: 22 };
-    return { height: h, font: 14, pad: 15 };
+    if (this.size === 'small') return { height: h * 0.8, font: 12, icon: 14, pad: 11 };
+    if (this.size === 'large') return { height: h * 1.36, font: 16, icon: 21, pad: 22 };
+    return { height: h, font: 14, icon: 17, pad: 15 };
   }
 
-  /** Natural size: the label with padding on each side. */
+  /** Natural size: icon and label with padding on each side, or a circle for an icon alone. */
   measure(theme: Theme, measure: MeasureLabel): Vec2 {
     const m = this.metrics(theme);
-    return vec2(Math.max(measure(this.label, m.font) + m.pad * 2, this.minWidth), m.height);
+    if (!this.label) return vec2(m.height, m.height);
+    const content = measure(this.label, m.font) + (this.icon ? m.icon + ICON_GAP : 0);
+    return vec2(Math.max(content + m.pad * 2, this.minWidth), m.height);
   }
 
   /** The pointer went down at `p`. Hit testing is up to the caller. */
@@ -122,7 +131,10 @@ export class Button {
       : this.kind === 'tinted' ? this.tint ?? accent
       : this.selected ? accent : null;
     const m = this.metrics(theme);
-    const base = { rect: gel.rect, corner: this.corner, labelScale: gel.scale, fontSize: m.font, moving: gel.moving };
+    const base = {
+      rect: gel.rect, corner: this.corner, labelScale: gel.scale, fontSize: m.font,
+      icon: this.icon, iconSize: m.icon, moving: gel.moving,
+    };
     if (this.kind === 'plain') {
       return { ...base, fills: [surface.fillColor().fade(gel.hover * 0.8 + gel.amount * 0.8)], glass: null, labelColor: accent };
     }
@@ -137,6 +149,24 @@ export class Button {
     applyPress(gel, g);
     return { ...base, fills: [], glass: g, labelColor: fill ? Color.WHITE : backdropSurface(a).textColor() };
   }
+}
+
+const ICON_GAP = 7;
+
+/**
+ * Where the icon and label of `f` go: side by side, centered on the swollen surface, the gap
+ * growing with them. `labelWidth` is the label's width at rest, 0 for none.
+ */
+export function buttonContent(f: ButtonFrame, labelWidth: number): { iconCenter: Vec2; labelCenter: Vec2 } {
+  const c = f.rect.center();
+  const iw = f.icon ? f.iconSize : 0;
+  const gap = f.icon && labelWidth > 0 ? ICON_GAP : 0;
+  const k = f.labelScale;
+  const x = c.x - ((labelWidth + gap + iw) * k) / 2;
+  return {
+    iconCenter: vec2(x + (iw * k) / 2, c.y),
+    labelCenter: vec2(x + (iw + gap) * k + (labelWidth * k) / 2, c.y),
+  };
 }
 
 /** `m` filled with `color`, for prominent and tinted buttons. */

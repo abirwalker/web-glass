@@ -4,6 +4,7 @@ import { Color } from '../color.ts';
 import { rect, vec2 } from '../geometry.ts';
 import { Corner, Glass, Material } from '../material.ts';
 import { MASK_WORDS, PaintList, SHAPE_INST_FIELD, SHAPE_INST_WORDS, ShapeKind } from './paint-list.ts';
+import type { Icon } from '../icon.ts';
 import type { AtlasEntry, GlyphSource, TextLayout, TextStyle } from './text.ts';
 import { COMMON_WGSL, SHAPE_WGSL } from './shaders.ts';
 
@@ -101,6 +102,11 @@ class FakeGlyphs implements GlyphSource {
   layout(text: string, style: TextStyle): TextLayout {
     return { text, style, width: text.length * 10, height: 20, ascent: 15 };
   }
+  icons: [Icon, number][] = [];
+  icon(icon: Icon, px: number): AtlasEntry {
+    this.icons.push([icon, px]);
+    return { uv: [0.5, 0.5, 1, 1], size: [px + 4, px + 4], offset: [-2, -2] };
+  }
   entry(layout: TextLayout, px: number, dark: boolean): AtlasEntry {
     this.sizes.push(px);
     this.dark.push(dark);
@@ -179,4 +185,20 @@ test('glass with a stat key is probed at its first shape, in pixels', () => {
   g.statKey = 9;
   paint.addGlass(g);
   assert.deepEqual(paint.probes(), [{ key: 9, glass: 1, rect: [20, 40, 80, 120] }]);
+});
+
+test('icons are rasterized at even pixel sizes and sit on whole pixels at that size', () => {
+  const paint = new PaintList();
+  paint.begin(SETTINGS);
+  const glyphs = new FakeGlyphs();
+  paint.glyphs = glyphs;
+  paint.icon(vec2(50.3, 20.2), 17, 'Play', Color.BLACK);
+  // 17 points at 2 pixels a point is 34 pixels: rasterized at 34, placed at whole pixels.
+  assert.deepEqual(glyphs.icons, [['Play', 34]]);
+  const f = paint.shapes();
+  assert.deepEqual([...f.subarray(0, 4)], [Math.round(100.6 - 17) - 2, Math.round(40.4 - 17) - 2, Math.round(100.6 - 17) + 36, Math.round(40.4 - 17) + 36]);
+  // While growing it is scaled a little from the nearest raster.
+  paint.icon(vec2(50, 20), 17.6, 'Play', Color.BLACK);
+  assert.deepEqual(glyphs.icons[1], ['Play', 36]);
+  assert.ok(Math.abs(paint.shapes()[SHAPE_INST_WORDS + 2]! - paint.shapes()[SHAPE_INST_WORDS]! - 40 * 35.2 / 36) < 1e-3);
 });

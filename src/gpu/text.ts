@@ -4,6 +4,8 @@
  * which runs anywhere, and the atlas, which needs a browser.
  */
 
+import type { Icon } from '../icon.ts';
+
 export interface TextStyle {
   /** Font size in points. */
   readonly size: number;
@@ -42,6 +44,8 @@ export interface GlyphSource {
    * raster that matches how the label is shown.
    */
   entry(layout: TextLayout, px: number, dark: boolean): AtlasEntry | null;
+  /** `icon` rasterized `px` pixels square, or `null` while the atlas is full. */
+  icon(icon: Icon, px: number): AtlasEntry | null;
 }
 
 /** The CSS font of `style` at `size` pixels. */

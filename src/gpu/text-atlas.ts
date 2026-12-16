@@ -8,6 +8,7 @@
  * as heavy again as on a light page, so it is drawn black on white in a scratch canvas and its
  * coverage read back from the pixels.
  */
+import { ICON_STROKE, ICONS, type Icon } from '../icon.ts';
 import { cssFont, type AtlasEntry, type GlyphSource, type TextLayout, type TextStyle } from './text.ts';
 
 const SIZE = 2048;
@@ -99,6 +100,36 @@ export class TextAtlas implements GlyphSource {
       this.bottom = 0;
       this.full = false;
     }
+  }
+
+  icon(icon: Icon, px: number): AtlasEntry | null {
+    const key = `i|${icon}|${px}`;
+    const known = this.entries.get(key);
+    if (known) return known;
+    const w = px + 2 * PAD;
+    const at = this.place(w, w);
+    if (!at) {
+      this.full = true;
+      return null;
+    }
+    const [x, y] = at;
+    const ctx = this.ctx;
+    ctx.save();
+    ctx.translate(x + PAD, y + PAD);
+    ctx.scale(px / 24, px / 24);
+    ctx.fillStyle = ctx.strokeStyle = '#fff';
+    ctx.lineWidth = ICON_STROKE;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    for (const [kind, d] of ICONS[icon]) {
+      if (kind === 'fill') ctx.fill(new Path2D(d), 'nonzero');
+      else ctx.stroke(new Path2D(d));
+    }
+    ctx.restore();
+    this.dirty.push([x, y, w, w]);
+    const e: AtlasEntry = { uv: [x / SIZE, y / SIZE, (x + w) / SIZE, (y + w) / SIZE], size: [w, w], offset: [-PAD, -PAD] };
+    this.entries.set(key, e);
+    return e;
   }
 
   // Black on white in the scratch canvas, then its darkness as the alpha of white in the atlas.

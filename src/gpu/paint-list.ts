@@ -8,6 +8,7 @@ import { Color } from '../color.ts';
 import { Rect, vec2, type Vec2 } from '../geometry.ts';
 import { Corner, type Glass } from '../material.ts';
 import { GlassList, type GlassSettings } from './glass-list.ts';
+import type { Icon } from '../icon.ts';
 import type { GlyphSource, TextLayout } from './text.ts';
 
 /** 32 bit words in one `Shape` of the shape shader: 112 bytes. */
@@ -123,6 +124,33 @@ export class PaintList {
     } finally {
       this.mask = old;
     }
+  }
+
+  /** Draws `icon` `size` points square, centered on `center`. */
+  icon(center: Vec2, size: number, icon: Icon, color: Color) {
+    if (!this.glyphs || color.a * this.opacity <= 0.002) return;
+    if (!Rect.fromCenterSize(center, vec2(size, size)).intersects(this.clip)) return;
+    const ppp = this.settings.ppp;
+    const want = size * ppp;
+    // Even pixel sizes, with a small residual scale while animating.
+    const px = Math.max(Math.round(want / 2) * 2, 4);
+    const e = this.glyphs.icon(icon, px);
+    if (!e) return;
+    const k = want / px;
+    let minX = center.x * ppp - want / 2;
+    let minY = center.y * ppp - want / 2;
+    // At its rasterized size it sits on whole pixels, so it stays sharp.
+    if (Math.abs(want - px) < 0.51) {
+      minX = Math.round(minX);
+      minY = Math.round(minY);
+    }
+    const s = this.base(Rect.EVERYTHING, color, null);
+    const x0 = minX + e.offset[0] * k;
+    const y0 = minY + e.offset[1] * k;
+    s.rect = [x0, y0, x0 + e.size[0] * k, y0 + e.size[1] * k];
+    s.uv = [...e.uv];
+    s.kind = ShapeKind.GLYPH;
+    this.push(s);
   }
 
   /** Draws `layout` with its top left at `position`. */
