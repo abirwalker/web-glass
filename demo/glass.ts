@@ -1,6 +1,7 @@
 // Glass on WebGPU over a moving 2D canvas backdrop: a glass panel to drag with sliders, a switch
 // and a segmented control on it whose thumbs lift into lenses, a row of glass buttons, a clear
 // circle and two drops that fuse.
+import { Adapter, newKey } from '../src/adapt.ts';
 import { SpringRect, Tuning } from '../src/animation.ts';
 import { Color } from '../src/color.ts';
 import { Rect, rect, vec2, type Vec2 } from '../src/geometry.ts';
@@ -53,7 +54,8 @@ const theme = new Theme();
 // The controls sit on light glass.
 const surface = Surface.glass(0);
 const tint = new Slider(theme.glassTint);
-const scenes = new Slider(1, { min: 1, max: 4, step: 1 });
+const SCENES = 5;
+const scenes = new Slider(1, { min: 1, max: SCENES, step: 1 });
 const sliders = [tint, scenes];
 const animate = new Switch(true);
 const measureLabel = (label: string, size: number) => renderer.text.layout(label, { size, weight: 600 }).width;
@@ -61,7 +63,7 @@ const PANELS = [Material.THICK, Material.REGULAR, Material.CLEAR];
 const panelKind = new Segmented(['Thick', 'Regular', 'Clear'], 0, measureLabel);
 let active: { nudge(direction: 1 | -1): void } = tint;
 addEventListener('keydown', event => {
-  if (event.key >= '1' && event.key <= '4') scenes.value = Number(event.key);
+  if (event.key >= '1' && event.key <= String(SCENES)) scenes.value = Number(event.key);
   if (event.key.toLowerCase() === 'm') animate.toggle();
   if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') {
     active.nudge(event.key === 'ArrowRight' ? 1 : -1);
@@ -96,6 +98,22 @@ function drawBackdrop(t: number) {
     for (let x = -48; x < width + 48; x += 48) {
       p.fillStyle = '#111';
       p.fillRect(x + shift, 0, 18, height);
+    }
+  } else if (scene === 5) {
+    // Night: dark enough that small glass turns dark, with bright lights drifting under the
+    // buttons so they turn light again as one passes.
+    const g = p.createLinearGradient(0, 0, 0, height);
+    g.addColorStop(0, '#0b1026');
+    g.addColorStop(1, '#1a0b2e');
+    p.fillStyle = g;
+    p.fillRect(0, 0, width, height);
+    for (let i = 0; i < 5; i++) {
+      const x = ((t * 45 + i * width / 5) % (width + 240)) - 120;
+      const y = height - 70 + Math.sin(t * 0.7 + i * 1.9) * 30;
+      p.fillStyle = ['#ffd84d', '#9fe8ff', '#ffffff', '#ff9ec7', '#c6ff8f'][i]!;
+      p.beginPath();
+      p.arc(x, y, 46, 0, Math.PI * 2);
+      p.fill();
     }
   } else if (scene === 3) {
     p.fillStyle = '#f4efe6';
@@ -148,7 +166,7 @@ const nextScene = new Button('Next backdrop');
 const pause = new Button('Pause', { kind: 'prominent' });
 const reset = new Button('Reset panel', { kind: 'clear' });
 const buttons: [Button, () => void][] = [
-  [nextScene, () => scenes.value = scenes.value % 4 + 1],
+  [nextScene, () => scenes.value = scenes.value % SCENES + 1],
   [pause, () => animate.toggle()],
   [reset, () => panelTarget = PANEL_HOME],
 ];
@@ -218,7 +236,7 @@ function caption(d: PaintList, text: string, x: number, baseline: number, color 
 
 function drawCard(d: PaintList, frames: SliderFrame[], toggle: SwitchFrame, kind: SegmentedFrame) {
   const c = card();
-  const values = [`${Math.round(tint.value * 100)}%`, `${scenes.value} of 4`];
+  const values = [`${Math.round(tint.value * 100)}%`, `${scenes.value} of ${SCENES}`];
   ['Glass tint', 'Backdrop'].forEach((name, i) => {
     const box = sliderBox(i);
     caption(d, name, box.min.x, box.min.y - 6);
@@ -264,6 +282,9 @@ function drawButton(d: PaintList, b: Button, f: ButtonFrame) {
 const passInfo = document.querySelector<HTMLElement>('#passes')!;
 let shownPasses = -1;
 const drawing = new PaintList();
+// Measures what is behind the glass, so buttons turn dark over dark content.
+const adapter = new Adapter();
+const panelKey = newKey();
 const settings = { ppp: 1, glassTint: 0.35, reduceTransparency: false, increaseContrast: false };
 let last = 0;
 let clock = 0;
@@ -271,6 +292,8 @@ function frame(now: number) {
   const dt = last ? Math.min((now - last) / 1000, 0.25) : 1 / 60;
   last = now;
   panel.step(panelTarget, Tuning.SMOOTH, Tuning.SMOOTH, dt);
+  adapter.apply(renderer.takeStats());
+  adapter.begin(theme, dt);
   const toggle = animate.frame(switchTrack(), theme, surface, dt, ppp);
   if (animate.on) clock += dt;
   drawBackdrop(clock);
@@ -285,7 +308,7 @@ function frame(now: number) {
   pause.label = animate.on ? 'Pause' : 'Play';
   buttonBoxes().forEach((r, i) => {
     const b = buttons[i]![0];
-    drawButton(drawing, b, b.frame(r, theme, Surface.content(false), dt));
+    drawButton(drawing, b, b.frame(r, theme, Surface.content(false), dt, adapter));
   });
   drawing.addGlass(Glass.of(Rect.fromCenterSize(vec2(width - 90, 90), vec2(72, 72)), Corner.CAPSULE, Material.CLEAR));
   // Two drops of one element fuse where they come close.
@@ -296,7 +319,10 @@ function frame(now: number) {
     glassShape(Rect.fromCenterSize(orbit, vec2(60, 60)), Corner.CAPSULE),
   ], Material.REGULAR).withFuse(28));
   // Last, so the panel lies on top and refracts everything it is dragged over, with its controls on it.
-  drawing.addGlass(Glass.of(panel.rect(), 28, PANELS[panelKind.selected]!));
+  // The panel keeps its light look, as its controls are drawn for it, but deepens its shadow over busy content.
+  const panelGlass = Glass.of(panel.rect(), 28, PANELS[panelKind.selected]!);
+  adapter.prepare(panelKey, panelGlass, false);
+  drawing.addGlass(panelGlass);
   drawCard(drawing, frames, toggle, kind);
 
   renderer.render(backdrop, drawing, { ppp });
