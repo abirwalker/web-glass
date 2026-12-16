@@ -1,0 +1,275 @@
+/**
+ * Input, hit testing and focus for one window of controls, ported from rust-glass's Context.
+ *
+ * Feed it input with the event methods (see {@link listen} for a canvas), then each frame call
+ * {@link Context.begin}, lay out and draw controls through a {@link Ui}, and call
+ * {@link Context.end}. Controls are hit tested against where they were in the last frame, and the
+ * one registered last wins, so registering in drawing order puts what is on top first. rust-glass
+ * also has layers that raise a clicked window; here drawing order is call order.
+ */
+import { Adapter } from '../adapt.ts';
+import { Rect, Vec2 } from '../geometry.ts';
+import { PaintList } from '../gpu/paint-list.ts';
+import type { GlyphSource } from '../gpu/text.ts';
+import { Theme } from '../theme.ts';
+
+/** What a control responds to. `click` and `drag` click on a release over it; `press` on the press itself. */
+export type Sense = 'hover' | 'click' | 'press' | 'drag';
+
+export type Key = 'Tab' | 'Enter' | 'Space' | 'Escape' | 'ArrowLeft' | 'ArrowRight' | 'ArrowUp' | 'ArrowDown';
+
+/** How a control was used this frame. */
+export interface Response {
+  readonly id: string;
+  readonly rect: Rect;
+  /** The pointer is over it, and no other control is held. */
+  readonly hovered: boolean;
+  /** The pointer went down on it and is still down. */
+  readonly held: boolean;
+  /** The pointer went down on it this frame. */
+  readonly pressed: boolean;
+  /** The pointer that held it went up this frame. */
+  readonly released: boolean;
+  /** A release over it, or Enter or Space while it has keyboard focus. */
+  readonly clicked: boolean;
+  readonly focused: boolean;
+  /** How far the pointer moved this frame while holding it. */
+  readonly delta: Vec2;
+  readonly pointer: Vec2 | null;
+}
+
+interface Hit {
+  readonly id: string;
+  readonly rect: Rect;
+  readonly sense: Sense;
+}
+
+export class Context {
+  readonly theme: Theme;
+  /** What the frame draws. Hand it to the renderer after {@link Context.end}. */
+  readonly paint = new PaintList();
+  /** Adapts glass to what is behind it. Feed it the renderer's measurements before {@link Context.begin}. */
+  readonly adapter = new Adapter();
+  /** Seconds since the last frame, at most 1/24 so a long pause is not one huge step. */
+  dt = 1 / 60;
+  pixelsPerPoint = 1;
+  screen = Rect.NOTHING;
+  private time: number | null = null;
+  private repaint = false;
+
+  // Input, as it stood at the last begin.
+  private pointerAt: Vec2 | null = null;
+  private down = false;
+  private pressedNow = false;
+  private releasedNow = false;
+  private delta = Vec2.ZERO;
+  private keys: { key: Key; shift: boolean }[] = [];
+  // Input since the last begin.
+  private queued: Event[] = [];
+
+  private hits: Hit[] = [];
+  private prevHits: Hit[] = [];
+  private hovered: string | null = null;
+  private active: string | null = null;
+  private focus: string | null = null;
+  private focusByKey = false;
+  private focusList: string[] = [];
+  private focusSeen = false;
+  private readonly sizes = new Map<string, Vec2>();
+
+  constructor(theme = new Theme()) {
+    this.theme = theme;
+  }
+
+  /** Where {@link PaintList.text} and icons get their glyphs: the renderer's atlas. */
+  set glyphs(source: GlyphSource) {
+    this.paint.glyphs = source;
+  }
+
+  pointerMove(p: Vec2) {
+    this.queued.push({ kind: 'move', p });
+  }
+  pointerDown(p: Vec2) {
+    this.queued.push({ kind: 'down', p });
+  }
+  pointerUp(p: Vec2) {
+    this.queued.push({ kind: 'up', p });
+  }
+  /** The pointer was taken away, by the system or by leaving the window: lets go without clicking. */
+  pointerCancel() {
+    this.queued.push({ kind: 'cancel' });
+  }
+  /** A key was pressed. Returns `true` when the context handles that key, so the page can prevent its default. */
+  keyDown(key: string, shift = false): boolean {
+    const k = KEYS[key];
+    if (!k) return false;
+    this.queued.push({ kind: 'key', key: k, shift });
+    return true;
+  }
+
+  /** Starts a frame at `time` seconds for a window `size` points large. */
+  begin(size: Vec2, ppp: number, time: number) {
+    this.dt = this.time === null ? 1 / 60 : Math.min(Math.max(time - this.time, 0), 1 / 24);
+    this.time = time;
+    this.pixelsPerPoint = ppp;
+    this.screen = Rect.fromMinSize(Vec2.ZERO, size);
+    this.repaint = false;
+    this.applyInput();
+    const t = this.theme;
+    this.paint.begin({ ppp, glassTint: t.glassTint, reduceTransparency: t.reduceTransparency, increaseContrast: t.increaseContrast });
+    this.adapter.begin(t, this.dt);
+
+    [this.hits, this.prevHits] = [this.prevHits, this.hits];
+    this.hits.length = 0;
+    this.hovered = null;
+    const p = this.pointerAt;
+    if (p) {
+      // The last control registered under the pointer is the one drawn on top.
+      for (let i = this.prevHits.length - 1; i >= 0; i--) {
+        const h = this.prevHits[i]!;
+        if (!h.rect.contains(p)) continue;
+        this.hovered = h.id;
+        if (this.pressedNow && h.sense !== 'hover') this.active = h.id;
+        break;
+      }
+    }
+    if (this.pressedNow) {
+      this.focusByKey = false;
+      if (this.hovered !== this.focus) this.focus = null;
+    }
+    for (let i = this.keys.findIndex(k => k.key === 'Tab'); i >= 0; i = this.keys.findIndex(k => k.key === 'Tab')) {
+      this.moveFocus(this.keys[i]!.shift ? -1 : 1);
+      this.keys.splice(i, 1);
+    }
+    this.focusList = [];
+    this.focusSeen = false;
+  }
+
+  /** Ends the frame. */
+  end() {
+    if (this.releasedNow || !this.down) this.active = null;
+    if (this.focus !== null && !this.focusSeen) this.focus = null;
+    if (this.queued.length) this.repaint = true;
+  }
+
+  /** Registers `rect` as control `id` for this frame and returns how it was used. */
+  interact(id: string, rect: Rect, sense: Sense, clip: Rect = Rect.EVERYTHING): Response {
+    const visible = rect.intersect(clip);
+    if (visible.width() > 0 && visible.height() > 0) this.hits.push({ id, rect: visible, sense });
+    const hovered = this.hovered === id && (this.active === null || this.active === id);
+    const held = this.active === id && (this.down || this.releasedNow);
+    const focused = this.focus === id;
+    const keyClick = focused && this.focusByKey && (sense === 'click' || sense === 'press') && (this.takeKey('Enter') || this.takeKey('Space'));
+    const pointerClick = sense === 'press' ? held && this.pressedNow : sense !== 'hover' && held && this.releasedNow && hovered;
+    // The app reacts to a click after this frame has drawn what it showed before, so the next
+    // frame has to follow without waiting for more input.
+    if (pointerClick || keyClick || (held && this.releasedNow)) this.repaint = true;
+    return {
+      id,
+      rect,
+      hovered,
+      held: held && this.down,
+      pressed: held && this.pressedNow,
+      released: held && this.releasedNow,
+      clicked: pointerClick || keyClick,
+      focused,
+      delta: held ? this.delta : Vec2.ZERO,
+      pointer: this.pointerAt,
+    };
+  }
+
+  /** Puts `id` in the Tab order of this frame. */
+  focusable(id: string) {
+    this.focusList.push(id);
+    if (this.focus === id) this.focusSeen = true;
+  }
+  /** Whether `id` has focus from the keyboard, so it should show a focus ring. */
+  showsFocus(id: string): boolean {
+    return this.focus === id && this.focusByKey;
+  }
+  /** Takes a key pressed since the last frame, so no other control gets it. */
+  takeKey(key: Key): boolean {
+    const i = this.keys.findIndex(k => k.key === key);
+    if (i < 0) return false;
+    this.keys.splice(i, 1);
+    return true;
+  }
+
+  /** Asks for another frame, for an animation that is still running. */
+  requestRepaint() {
+    this.repaint = true;
+  }
+  /** Whether anything asked for another frame: an animation, a click, or input that came in. */
+  wantsRepaint(): boolean {
+    return this.repaint || this.adapter.moving();
+  }
+
+  /** @internal The size a row or column of `id` took in the last frame. */
+  sizeOf(id: string): Vec2 | undefined {
+    return this.sizes.get(id);
+  }
+  /** @internal */
+  remember(id: string, size: Vec2) {
+    const old = this.sizes.get(id);
+    if (!old || Math.abs(old.x - size.x) + Math.abs(old.y - size.y) > 0.5) {
+      // Laid out from a stale size this frame: the next one has to fix it.
+      this.repaint = true;
+      this.sizes.set(id, size);
+    }
+  }
+
+  private moveFocus(direction: 1 | -1) {
+    const list = this.focusList;
+    if (!list.length) return;
+    const at = this.focus === null ? -1 : list.indexOf(this.focus);
+    const next = at < 0 ? (direction > 0 ? 0 : list.length - 1) : (at + direction + list.length) % list.length;
+    this.focus = list[next]!;
+    this.focusByKey = true;
+  }
+
+  private applyInput() {
+    this.pressedNow = false;
+    this.releasedNow = false;
+    this.keys = [];
+    const before = this.pointerAt;
+    for (const e of this.queued) {
+      switch (e.kind) {
+        case 'move':
+          this.pointerAt = e.p;
+          break;
+        case 'down':
+          this.pointerAt = e.p;
+          this.down = true;
+          this.pressedNow = true;
+          break;
+        case 'up':
+          this.pointerAt = e.p;
+          if (this.down) this.releasedNow = true;
+          this.down = false;
+          break;
+        case 'cancel':
+          // Lets go of what was held without a click: nothing is under a pointer that is gone.
+          this.down = false;
+          this.active = null;
+          this.pointerAt = null;
+          break;
+        case 'key':
+          this.keys.push({ key: e.key, shift: e.shift });
+      }
+    }
+    this.queued = [];
+    this.delta = before && this.pointerAt ? this.pointerAt.sub(before) : Vec2.ZERO;
+  }
+}
+
+type Event =
+  | { readonly kind: 'move' | 'down' | 'up'; readonly p: Vec2 }
+  | { readonly kind: 'cancel' }
+  | { readonly kind: 'key'; readonly key: Key; readonly shift: boolean };
+
+// DOM key names to the keys the context handles.
+const KEYS: Record<string, Key> = {
+  Tab: 'Tab', Enter: 'Enter', ' ': 'Space', Escape: 'Escape',
+  ArrowLeft: 'ArrowLeft', ArrowRight: 'ArrowRight', ArrowUp: 'ArrowUp', ArrowDown: 'ArrowDown',
+};
+
