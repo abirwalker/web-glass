@@ -1,6 +1,6 @@
 // Glass on WebGPU over a moving 2D canvas backdrop: a glass panel to drag with sliders, a switch
-// and a segmented control on it whose thumbs lift into lenses, a regular toolbar, a clear button
-// and two drops that fuse.
+// and a segmented control on it whose thumbs lift into lenses, a row of glass buttons, a clear
+// circle and two drops that fuse.
 import { SpringRect, Tuning } from '../src/animation.ts';
 import { Color } from '../src/color.ts';
 import { Rect, rect, vec2, type Vec2 } from '../src/geometry.ts';
@@ -11,6 +11,7 @@ import { Surface, Theme } from '../src/theme.ts';
 import { Slider, type SliderFrame } from '../src/widgets/slider.ts';
 import { Switch, type SwitchFrame } from '../src/widgets/switch.ts';
 import { Segmented, type SegmentedFrame } from '../src/widgets/segmented.ts';
+import { Button, type ButtonFrame } from '../src/widgets/button.ts';
 
 const canvas = document.querySelector<HTMLCanvasElement>('#glass')!;
 const backdrop = document.createElement('canvas');
@@ -119,8 +120,9 @@ function drawBackdrop(t: number) {
 }
 
 // The thick panel follows a drag on a spring, so it moves like rust-glass's windows.
-const panel = new SpringRect(rect(80, 90, 340, 302));
-let panelTarget = rect(80, 90, 340, 302);
+const PANEL_HOME = rect(80, 90, 340, 302);
+const panel = new SpringRect(PANEL_HOME);
+let panelTarget = PANEL_HOME;
 let drag: Vec2 | null = null;
 
 // The controls are placed from the panel's moving rectangle, so they travel with it.
@@ -141,6 +143,27 @@ const segmentedBox = () => {
   return Rect.fromMinSize(vec2(c.min.x + 24, c.min.y + 244), vec2(c.width() - 48, panelKind.size().y));
 };
 
+// One of each kind over the backdrop, each with a real action.
+const nextScene = new Button('Next backdrop');
+const pause = new Button('Pause', { kind: 'prominent' });
+const reset = new Button('Reset panel', { kind: 'clear' });
+const buttons: [Button, () => void][] = [
+  [nextScene, () => scenes.value = scenes.value % 4 + 1],
+  [pause, () => animate.toggle()],
+  [reset, () => panelTarget = PANEL_HOME],
+];
+// The row is centered near the bottom; widths follow the labels, so it re-centers when one changes.
+function buttonBoxes(): Rect[] {
+  const gap = 12;
+  const sizes = buttons.map(([b]) => b.measure(theme, measureLabel));
+  let x = width / 2 - (sizes.reduce((w, s) => w + s.x, 0) + gap * (sizes.length - 1)) / 2;
+  return sizes.map(size => {
+    const r = Rect.fromMinSize(vec2(x, height - 70 - size.y / 2), size);
+    x += size.x + gap;
+    return r;
+  });
+}
+
 canvas.addEventListener('pointerdown', event => {
   const at = vec2(event.clientX, event.clientY);
   const hit = sliders.findIndex((_, i) => sliderBox(i).expand(8).contains(at));
@@ -156,7 +179,9 @@ canvas.addEventListener('pointerdown', event => {
   } else if (panel.rect().contains(at)) {
     drag = at.sub(panelTarget.min);
   } else {
-    return;
+    const i = buttonBoxes().findIndex(r => r.contains(at));
+    if (i < 0) return;
+    buttons[i]![0].press(at);
   }
   canvas.setPointerCapture(event.pointerId);
 });
@@ -166,12 +191,18 @@ canvas.addEventListener('pointermove', event => {
   if (animate.isHeld()) animate.drag(at.x);
   if (panelKind.isHeld()) panelKind.drag(at.x);
   if (drag) panelTarget = Rect.fromMinSize(at.sub(drag), panelTarget.size());
+  for (const [b] of buttons) b.pointer(at);
 });
 const release = (event: PointerEvent) => {
   drag = null;
   for (const s of sliders) s.release();
   animate.release(event.clientX);
   panelKind.release(event.clientX);
+  const at = vec2(event.clientX, event.clientY);
+  for (const [b, action] of buttons) {
+    // A cancelled pointer lets go without clicking.
+    if (b.release(event.type === 'pointerup' ? at : vec2(-1e6, -1e6))) action();
+  }
 };
 canvas.addEventListener('pointerup', release);
 canvas.addEventListener('pointercancel', release);
@@ -224,6 +255,12 @@ function drawSegmented(d: PaintList, f: SegmentedFrame) {
   d.addGlass(f.glass);
 }
 
+function drawButton(d: PaintList, b: Button, f: ButtonFrame) {
+  for (const c of f.fills) d.fill(f.rect, f.corner, c);
+  if (f.glass) d.addGlass(f.glass);
+  d.textCentered(f.rect, renderer.text.layout(b.label, { size: f.fontSize, weight: 600 }), f.labelColor, f.labelScale);
+}
+
 const passInfo = document.querySelector<HTMLElement>('#passes')!;
 let shownPasses = -1;
 const drawing = new PaintList();
@@ -245,8 +282,11 @@ function frame(now: number) {
   settings.glassTint = theme.glassTint;
   drawing.begin(settings);
   drawing.glyphs = renderer.text;
-  const bar = Rect.fromCenterSize(vec2(width / 2, height - 70), vec2(Math.min(420, width - 40), 60));
-  drawing.addGlass(Glass.of(bar, Corner.CAPSULE, Material.REGULAR));
+  pause.label = animate.on ? 'Pause' : 'Play';
+  buttonBoxes().forEach((r, i) => {
+    const b = buttons[i]![0];
+    drawButton(drawing, b, b.frame(r, theme, Surface.content(false), dt));
+  });
   drawing.addGlass(Glass.of(Rect.fromCenterSize(vec2(width - 90, 90), vec2(72, 72)), Corner.CAPSULE, Material.CLEAR));
   // Two drops of one element fuse where they come close.
   const drops = vec2(width - 160, height / 2);
