@@ -1,6 +1,6 @@
 // Glass on WebGPU over a moving 2D canvas backdrop: a glass panel to drag with sliders, a switch
-// and a segmented control on it whose thumbs lift into lenses, a row of glass buttons, a clear
-// circle and two drops that fuse.
+// and a segmented control on it whose thumbs lift into lenses, a row of glass buttons, a tab bar
+// whose selection flows like a drop, a clear circle and two drops that fuse.
 import { Adapter, newKey } from '../src/adapt.ts';
 import { SpringRect, Tuning } from '../src/animation.ts';
 import { Color } from '../src/color.ts';
@@ -13,6 +13,7 @@ import { Slider, type SliderFrame } from '../src/widgets/slider.ts';
 import { Switch, type SwitchFrame } from '../src/widgets/switch.ts';
 import { Segmented, type SegmentedFrame } from '../src/widgets/segmented.ts';
 import { Button, buttonContent, type ButtonFrame } from '../src/widgets/button.ts';
+import { drawTabBar, TabBar } from '../src/widgets/tab-bar.ts';
 
 const canvas = document.querySelector<HTMLCanvasElement>('#glass')!;
 const backdrop = document.createElement('canvas');
@@ -60,8 +61,17 @@ const sliders = [tint, scenes];
 const animate = new Switch(true);
 const measureLabel = (label: string, size: number) => renderer.text.layout(label, { size, weight: 600 }).width;
 const PANELS = [Material.THICK, Material.REGULAR, Material.CLEAR];
+// One tab per backdrop, in step with the Backdrop slider, the Next backdrop button and the keys.
+const sceneTabs = new TabBar([
+  { icon: 'Sun', label: 'Glow' },
+  { icon: 'Layers', label: 'Stripes' },
+  { icon: 'Pencil', label: 'Text' },
+  { icon: 'Palette', label: 'Colors' },
+  { icon: 'Moon', label: 'Night' },
+]);
 const panelKind = new Segmented(['Thick', 'Regular', 'Clear'], 0, measureLabel);
 let active: { nudge(direction: 1 | -1): void } = tint;
+const tabCenter = () => vec2(width / 2, 52);
 addEventListener('keydown', event => {
   if (event.key >= '1' && event.key <= String(SCENES)) scenes.value = Number(event.key);
   if (event.key.toLowerCase() === 'm') animate.toggle();
@@ -185,7 +195,10 @@ function buttonBoxes(): Rect[] {
 canvas.addEventListener('pointerdown', event => {
   const at = vec2(event.clientX, event.clientY);
   const hit = sliders.findIndex((_, i) => sliderBox(i).expand(8).contains(at));
-  if (segmentedBox().expand(4).contains(at)) {
+  if (sceneTabs.rect().contains(at)) {
+    active = sceneTabs;
+    sceneTabs.down(at);
+  } else if (segmentedBox().expand(4).contains(at)) {
     active = panelKind;
     panelKind.press(at.x);
   } else if (switchTrack().expand(8).contains(at)) {
@@ -210,6 +223,7 @@ canvas.addEventListener('pointermove', event => {
   if (panelKind.isHeld()) panelKind.drag(at.x);
   if (drag) panelTarget = Rect.fromMinSize(at.sub(drag), panelTarget.size());
   for (const [b] of buttons) b.pointer(at);
+  sceneTabs.move(at);
 });
 const release = (event: PointerEvent) => {
   drag = null;
@@ -217,6 +231,7 @@ const release = (event: PointerEvent) => {
   animate.release(event.clientX);
   panelKind.release(event.clientX);
   const at = vec2(event.clientX, event.clientY);
+  sceneTabs.up(at);
   for (const [b, action] of buttons) {
     // A cancelled pointer lets go without clicking.
     if (b.release(event.type === 'pointerup' ? at : vec2(-1e6, -1e6))) action();
@@ -309,6 +324,11 @@ function frame(now: number) {
   drawing.begin(settings);
   drawing.glyphs = renderer.text;
   pause.label = pause.icon = animate.on ? 'Pause' : 'Play';
+  if (!sceneTabs.isHeld()) sceneTabs.selected = scenes.value - 1;
+  const chosen = sceneTabs.selected;
+  const tabFrame = sceneTabs.frame(tabCenter(), theme, dt, ppp, adapter);
+  if (sceneTabs.selected !== chosen) scenes.value = sceneTabs.selected + 1;
+  drawTabBar(drawing, sceneTabs, tabFrame);
   buttonBoxes().forEach((r, i) => {
     const b = buttons[i]![0];
     drawButton(drawing, b, b.frame(r, theme, Surface.content(false), dt, adapter));
