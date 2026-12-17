@@ -9,6 +9,7 @@
  * drawing order puts what is on top first.
  */
 import { Adapter } from '../adapt.ts';
+import { Spring, type Tuning } from '../animation.ts';
 import { Rect, Vec2 } from '../geometry.ts';
 import { PaintList } from '../gpu/paint-list.ts';
 import type { GlyphSource } from '../gpu/text.ts';
@@ -112,6 +113,8 @@ export class Context {
   private revealing = false;
   private revealRect: Rect | null = null;
   private repaintAt = Infinity;
+  private tip = { id: '', since: 0, frame: 0 };
+  private readonly springs = new Map<string, { spring: Spring; frame: number }>();
   private active: string | null = null;
   private focus: string | null = null;
   private focusByKey = false;
@@ -227,6 +230,21 @@ export class Context {
     const shown = [...this.layers.keys()].filter(i => this.layers[i]!.used === this.frameNo);
     shown.sort((a, b) => this.compareLayers(a, b) || a - b);
     this.paint.order(shown);
+    if (this.frameNo % 600 === 0) {
+      for (const [id, s] of this.springs) if (this.frameNo - s.frame > 600) this.springs.delete(id);
+    }
+  }
+
+  /**
+   * Eases a value of the control `id` towards `target`, for state a control without its own
+   * object keeps, such as the hover of a menu item. It starts at `target` the first time.
+   */
+  animate(id: string, target: number, tuning: Tuning): number {
+    let s = this.springs.get(id);
+    if (!s) this.springs.set(id, (s = { spring: new Spring(target), frame: 0 }));
+    s.frame = this.frameNo;
+    if (s.spring.step(target, tuning, this.dt)) this.repaint = true;
+    return s.spring.value;
   }
 
   /** Returns the number of the layer `id` at `order`, made on first use. */
@@ -318,6 +336,23 @@ export class Context {
   /** Where the pointer went down last. */
   pressOrigin(): Vec2 {
     return this.origin;
+  }
+  /** Whether the pointer is down. */
+  isPointerDown(): boolean {
+    return this.down;
+  }
+  /**
+   * Seconds `id` has been hovered without a break, for a tooltip. Call it every frame it is
+   * hovered; a frame without the call starts the count again.
+   */
+  hoveredFor(id: string): number {
+    const t = this.tip;
+    if (t.id !== id || t.frame + 1 < this.frameNo) {
+      t.id = id;
+      t.since = this.now();
+    }
+    t.frame = this.frameNo;
+    return this.now() - t.since;
   }
   /** Whether the pointer that went down last is a finger. */
   isTouch(): boolean {

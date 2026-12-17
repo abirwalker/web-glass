@@ -7,13 +7,16 @@
  * Rows and columns size themselves from what they held in the last frame, as rust-glass's do, so
  * a row that changes size settles one frame later.
  */
+import { backdropSurface, newKey } from '../adapt.ts';
+import { Tuning } from '../animation.ts';
 import { Color } from '../color.ts';
-import { Rect, vec2, type Vec2 } from '../geometry.ts';
-import { Corner } from '../material.ts';
+import { Rect, smoothstep, vec2, type Vec2 } from '../geometry.ts';
+import { Corner, Glass, Material } from '../material.ts';
 import { Surface } from '../theme.ts';
 import type { TextStyle } from '../gpu/text.ts';
 import type { Icon } from '../icon.ts';
 import { Button, buttonContent } from '../widgets/button.ts';
+import { popupPresence, type Popup } from '../widgets/popup.ts';
 import { BAR_INSET, BAR_REST, BAR_WIDTH, barEnds, type ScrollArea } from '../widgets/scroll.ts';
 import type { Segmented } from '../widgets/segmented.ts';
 import { Slider } from '../widgets/slider.ts';
@@ -24,6 +27,24 @@ import type { Context, Response, Sense } from './context.ts';
 export type Align = 'start' | 'center' | 'end';
 
 type Dir = { readonly kind: 'vertical' } | { readonly kind: 'horizontal'; readonly row: number };
+
+// Tooltips show one at a time, so they share one key for backdrop adaptation.
+const TOOLTIP_KEY = newKey();
+const MENU_ITEM_HEIGHT = 36;
+const MENU_ITEM_CORNER = Corner.radius(14);
+
+/** What a row of a menu shows besides its label. */
+export interface MenuItemOptions {
+  icon?: Icon;
+  /** A keyboard shortcut shown at the end, such as `Ctrl N`. It is only a label. */
+  shortcut?: string;
+  /** Shows a check mark, for the chosen option. */
+  checked?: boolean;
+  /** Shows it in red, for an action that deletes something. */
+  destructive?: boolean;
+}
+/** Seconds the pointer rests on a control before its tooltip shows. */
+export const TOOLTIP_WAIT = 0.45;
 
 export class Ui {
   readonly ctx: Context;
@@ -42,6 +63,7 @@ export class Ui {
   private content: Rect;
   private auto = 0;
   private first = true;
+  private last: Response | null = null;
 
   constructor(ctx: Context, maxRect: Rect, id = 'ui', surface?: Surface, dir: Dir = { kind: 'vertical' }) {
     this.ctx = ctx;
@@ -141,7 +163,13 @@ export class Ui {
 
   /** Registers `rect` for input as the control `id`. */
   interact(id: string, rect: Rect, sense: Sense): Response {
-    return this.ctx.interact(id, rect, sense, this.clip);
+    this.last = this.ctx.interact(id, rect, sense, this.clip);
+    return this.last;
+  }
+
+  /** How the control added last was used, as for {@link Ui.tooltip}. */
+  lastResponse(): Response | null {
+    return this.last;
   }
 
   /** Text in the body size and the surface's text color. */
@@ -165,6 +193,58 @@ export class Ui {
 
   /** Adds `button` and returns `true` when it was clicked. */
   button(button: Button): boolean {
+    return this.drawButton(button, 1).clicked;
+  }
+
+  /**
+   * Adds `button`, which opens `popup` as a menu of what `f` adds, such as {@link Ui.menuItem}s.
+   * The button's glass turns into the menu and the menu flows back into it. Set `popup.open` to
+   * `false` when an item is chosen. Returns what `f` returned, or `undefined` while it is closed.
+   */
+  menuButton<R>(button: Button, popup: Popup, f: (ui: Ui) => R): R | undefined {
+    const b = this.drawButton(button, 1 - popupPresence(popup.progress()));
+    if (b.clicked) popup.open = true;
+    return this.popup(popup, b.rect, f);
+  }
+
+  /** Adds a row of a menu across the available width and returns `true` when it was chosen. */
+  menuItem(label: string, options: MenuItemOptions = {}): boolean {
+    const ctx = this.ctx;
+    const rect = this.allocate(vec2(this.availableWidth(), MENU_ITEM_HEIGHT));
+    const id = this.nextId();
+    const r = this.interact(id, rect, 'click');
+    ctx.focusable(id, rect);
+    const hover = ctx.animate(id, r.hovered ? 1 : 0, Tuning.SNAP);
+    const p = ctx.paint;
+    p.fill(rect, MENU_ITEM_CORNER, this.surface.fillColor().fade(hover));
+    const color = options.destructive ? Color.RED : this.surface.textColor();
+    const cy = rect.center().y;
+    let x = rect.min.x + 12;
+    if (options.icon) {
+      p.icon(vec2(x + 9, cy), 18, options.icon, color);
+      x += 30;
+    }
+    const glyphs = p.glyphs;
+    if (glyphs) {
+      const l = glyphs.layout(label, { size: ctx.theme.bodySize, weight: 500 });
+      p.text(vec2(x, cy - l.height * 0.5), l, color);
+    }
+    let right = rect.max.x - 12;
+    if (options.checked) {
+      p.icon(vec2(right - 8, cy), 16, 'Check', color);
+      right -= 24;
+    }
+    if (options.shortcut && glyphs) {
+      const l = glyphs.layout(options.shortcut, { size: ctx.theme.captionSize });
+      p.text(vec2(right - l.width, cy - l.height * 0.5), l, this.surface.secondaryColor());
+    }
+    this.focusRing(id, rect, MENU_ITEM_CORNER);
+    return r.clicked;
+  }
+
+  // Draws `button` with its surface and label at opacity `fade`, so a menu button can hand its
+  // glass over to its menu. Returns where its surface was drawn.
+  private drawButton(button: Button, fade: number): { clicked: boolean; rect: Rect } {
     const glyphs = this.ctx.paint.glyphs;
     const measure = (label: string, size: number) => glyphs?.layout(label, { size, weight: 600 }).width ?? 0;
     const rect = this.allocate(button.measure(this.ctx.theme, measure));
@@ -176,15 +256,16 @@ export class Ui {
     if (r.released && r.pointer) button.release(r.pointer);
     const f = button.frame(rect, this.ctx.theme, this.surface, this.ctx.dt, this.ctx.adapter);
     const p = this.ctx.paint;
-    for (const c of f.fills) p.fill(f.rect, f.corner, c);
-    if (f.glass) p.addGlass(f.glass);
+    for (const c of f.fills) p.fill(f.rect, f.corner, c.fade(fade));
+    if (f.glass) p.addGlass(f.glass.withPresence(f.glass.presence * fade));
+    const color = f.labelColor.fade(fade);
     const label = button.label && glyphs ? glyphs.layout(button.label, { size: f.fontSize, weight: 600 }) : null;
     const at = buttonContent(f, label?.width ?? 0);
-    if (f.icon) p.icon(at.iconCenter, f.iconSize * f.labelScale, f.icon, f.labelColor);
-    if (label) p.textCentered(Rect.fromCenterSize(at.labelCenter, vec2(label.width, label.height)), label, f.labelColor, f.labelScale);
+    if (f.icon) p.icon(at.iconCenter, f.iconSize * f.labelScale, f.icon, color);
+    if (label) p.textCentered(Rect.fromCenterSize(at.labelCenter, vec2(label.width, label.height)), label, color, f.labelScale);
     this.focusRing(id, f.rect, f.corner);
     if (f.moving) this.ctx.requestRepaint();
-    return r.clicked;
+    return { clicked: r.clicked, rect: f.rect };
   }
 
   /** Adds `slider` across the available width and returns `true` when its value changed. */
@@ -369,6 +450,88 @@ export class Ui {
     const top = trackTop + travel * Math.min(Math.max(offset / max, 0), 1);
     const hit = new Rect(vec2(view.max.x - 14, top), vec2(view.max.x, top + length));
     return { top, length, trackTop, travel, hit };
+  }
+
+  /**
+   * Draws `popup` growing out of `anchor` while it is open, with what `f` adds in it, on a popup
+   * layer above everything else. Returns what `f` returned, or `undefined` while it is closed.
+   */
+  popup<R>(popup: Popup, anchor: Rect, f: (ui: Ui) => R): R | undefined {
+    const ctx = this.ctx;
+    const id = this.nextId();
+    const fr = popup.frame(anchor, ctx.screen, ctx.theme, ctx.dt);
+    if (!fr) return undefined;
+    if (fr.moving) ctx.requestRepaint();
+    const p = ctx.paint;
+    return ctx.withLayer(ctx.layer(id, 'popup'), () => {
+      // It floats free of the clip and fade of a scroll area it was opened from.
+      const [oldClip, oldMask, oldOpacity] = [p.clip, p.mask, p.opacity];
+      p.clip = Rect.EVERYTHING;
+      p.mask = 0;
+      // Blocks what is below it, between its items too.
+      ctx.interact(`${id}/block`, fr.shape, 'hover');
+      const glass = Glass.of(fr.shape, Corner.radius(fr.radius), fr.material).withPresence(fr.presence);
+      const surface = backdropSurface(ctx.adapter.prepare(popup.key, glass, false));
+      p.addGlass(glass);
+
+      let out: R | undefined;
+      if (popup.open || fr.show > 0.01) {
+        p.clip = fr.shape.shrink(1);
+        p.opacity = fr.show;
+        const c = fr.content;
+        const ui = new Ui(ctx, new Rect(c.min.add(vec2(8, 8)), vec2(c.max.x - 8, c.min.y + 1e5)), id, surface);
+        ui.clip = fr.shape.shrink(1);
+        ui.spacing = 2;
+        out = f(ui);
+        p.clip = Rect.EVERYTHING;
+        p.opacity = 1;
+        if (popup.measure(ui.used().height() + 16)) ctx.requestRepaint();
+      }
+      // The content comes into focus as the bubble forms. The blur fades with the bubble, so it never outlasts it.
+      if (fr.blur >= 0.5 && fr.presence > 0.001) {
+        p.addGlass(Glass.of(fr.shape.shrink(1), Corner.radius(Math.max(fr.radius - 1, 0)), Material.blur(fr.blur)).withPresence(fr.presence));
+      }
+      [p.clip, p.mask, p.opacity] = [oldClip, oldMask, oldOpacity];
+      if (popup.settled() && (ctx.pressedOutside(fr.shape.union(anchor)) || ctx.takeKey('Escape'))) popup.open = false;
+      return out;
+    });
+  }
+
+  /**
+   * Shows `text` in a small bubble above the control added last, once the pointer has rested on
+   * it for {@link TOOLTIP_WAIT} seconds.
+   */
+  tooltip(text: string) {
+    const ctx = this.ctx;
+    const r = this.last;
+    if (!text || !r?.hovered) return;
+    const rested = ctx.hoveredFor(r.id) - TOOLTIP_WAIT;
+    if (ctx.isPointerDown()) return;
+    if (rested < 0) {
+      ctx.requestRepaintAfter(-rested);
+      return;
+    }
+    const t = Math.min(rested / 0.16, 1);
+    if (t < 1) ctx.requestRepaint();
+    const glyphs = ctx.paint.glyphs;
+    if (!glyphs) return;
+    const l = glyphs.layout(text, { size: 12, weight: 500 });
+    const size = vec2(l.width + 22, l.height + 13);
+    let cy = r.rect.min.y - 8 - size.y * 0.5;
+    if (cy - size.y * 0.5 < 6) cy = r.rect.max.y + 8 + size.y * 0.5;
+    const e = smoothstep(0, 1, t);
+    const box = Rect.fromCenterSize(vec2(r.rect.center().x, cy), size).clampInside(ctx.screen.shrink(6)).scaleFromCenter(0.9 + 0.1 * e, 0.9 + 0.1 * e);
+    const glass = Glass.of(box, Corner.CAPSULE, { ...ctx.theme.thick, shadowRadius: 14, shadowY: 5 }).withPresence(e);
+    const surface = backdropSurface(ctx.adapter.prepare(TOOLTIP_KEY, glass, false));
+    ctx.withLayer(ctx.layer('tooltip', 'tooltip'), () => {
+      const p = ctx.paint;
+      const [oldClip, oldMask] = [p.clip, p.mask];
+      p.clip = Rect.EVERYTHING;
+      p.mask = 0;
+      p.addGlass(glass);
+      p.textCentered(box, l, surface.textColor().fade(e));
+      [p.clip, p.mask] = [oldClip, oldMask];
+    });
   }
 
   /** `icon` `size` points large, in the surface's text color unless `color` is given. */
