@@ -23,7 +23,8 @@
     "build:lib": "tsc -p tsconfig.lib.json",
     "prepack": "npm run build:lib",
     "demo": "npm run build && node scripts/serve.ts",
-    "test": "node --test \"src/**/*.test.ts\""
+    "test": "node --test \"src/**/*.test.ts\"",
+    "coverage": "node --test --experimental-test-coverage --test-coverage-lines=95 --test-coverage-branches=88 --test-coverage-functions=90 \"src/**/*.test.ts\""
   },
   "devDependencies": {
     "@types/node": "^25.9.13",
