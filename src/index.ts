@@ -7,6 +7,7 @@
  */
 export { newKey } from './adapt.ts';
 export { Spring, Spring2d, SpringRect, Tuning, tuning } from './animation.ts';
+export { ColorPicker } from './widgets/color-picker.ts';
 export { Color } from './color.ts';
 export { lerp, Rect, rect, smoothstep, Vec2, vec2 } from './geometry.ts';
 export { Renderer, type Backdrop, type FrameOptions } from './gpu/renderer.ts';

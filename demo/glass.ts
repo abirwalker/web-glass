@@ -3,7 +3,7 @@
 // tooltips, a tab bar whose selection flows like a drop, a clear circle and two drops that fuse.
 // The Photo backdrop is a picture the library draws itself, under the glass.
 import {
-  Alert, Button, ButtonGroup, Checkbox, Color, Context, Corner, Glass, glassShape, ICONS, listen, Material, newKey, Picture, Popup, RadioGroup, Rect, rect,
+  Alert, Button, ButtonGroup, Checkbox, Color, ColorPicker, Context, Corner, Glass, glassShape, ICONS, listen, Material, newKey, Picture, Popup, RadioGroup, Rect, rect,
   Renderer, runFrames, ScrollArea, Segmented, Select, Sheet, Slider, SpringRect, Stepper, Surface, Switch, TabBar, TextArea, TextField, Theme, Toast, Tuning, Ui, Vec2, vec2,
   type Icon,
 } from '../src/index.ts';
@@ -51,6 +51,7 @@ const theme = new Theme();
 const ctx = new Context(theme);
 ctx.glyphs = renderer.text;
 listen(canvas, ctx);
+const accent = new ColorPicker(theme.accent);
 const tint = new Slider(theme.glassTint);
 const SCENES = 6;
 // "Orange clouds over mountains" by Nitish Meena, CC0, from Wikimedia Commons. Relative to the built script in dist/demo.
@@ -221,6 +222,12 @@ const iconSearch = new TextField('', { icon: 'Search', placeholder: `Search ${ic
 function panelContent(ui: Ui) {
   heading(ui, 'Glass tint', `${Math.round(tint.value * 100)}%`);
   ui.name('Glass tint').slider(tint);
+  ui.space(8);
+  ui.horizontal(row => {
+    row.strong('Accent');
+    row.space(row.availableWidth() - 46 - row.spacing);
+    if (row.name('Accent').colorPicker(accent)) theme.accent = accent.color;
+  });
   ui.space(8);
   heading(ui, 'Backdrop', `${scenes.value} of ${SCENES}`);
   ui.name('Backdrop').slider(scenes);
