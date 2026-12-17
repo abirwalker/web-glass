@@ -69,7 +69,7 @@ export class TabBar {
   private released = false;
   private pointer: Vec2 | null = null;
   private origin = Vec2.ZERO;
-  private grab: { off: number; on: boolean } = { off: 0, on: false };
+  private grab: { off: number; on: boolean; drop: boolean } = { off: 0, on: false, drop: false };
   private nudges = 0;
   private bar = Rect.NOTHING;
 
@@ -127,17 +127,24 @@ export class TabBar {
     const pos = this.thumb.pos.value;
 
     // Grabbing the drop keeps the offset to the pointer; a press elsewhere pulls the drop over.
+    // Until that pointer moves it is a tap, and the drop glides to the tab rather than racing
+    // the finger there.
+    const nearest = (x: number) => Math.min(Math.max(Math.round((x - at(0)) / PITCH), 0), n - 1);
     let dragged: number | null = null;
+    let tap = false;
     if (this.held && this.pointer) {
       const p = this.pointer.x;
-      if (this.pressed) this.grab = { off: Math.abs(p - ox - pos) < 25 ? p - ox - pos : 0, on: true };
+      if (this.pressed) {
+        const drop = Math.abs(p - ox - pos) < 25;
+        this.grab = { off: drop ? p - ox - pos : 0, on: true, drop };
+      }
       if (this.grab.on) {
+        tap = !this.grab.drop && Math.abs(p - this.origin.x) <= 4;
         const x = p - ox - this.grab.off;
         const c = Math.min(Math.max(x, at(0)), at(n - 1));
-        dragged = c + rubberBand(x - c, 10);
+        dragged = tap ? at(nearest(x)) : c + rubberBand(x - c, 10);
       }
     } else this.grab.on = false;
-    const nearest = (x: number) => Math.min(Math.max(Math.round((x - at(0)) / PITCH), 0), n - 1);
     if (this.released) {
       const p = this.pointer ? this.pointer.x - ox : pos;
       const moved = Math.abs(p + ox - this.origin.x) > 4;
@@ -153,7 +160,7 @@ export class TabBar {
     if (this.selected !== before && this.thumb.lift.value < 0.3) this.thumb.lift.value = 0.31;
 
     const target = dragged ?? at(this.selected);
-    const follow = dragged !== null && !pressedNow ? tuning(0.12, 0.94) : tuning(0.3, 0.9);
+    const follow = dragged !== null && !pressedNow && !tap ? tuning(0.12, 0.94) : tuning(0.45, 0.85);
     const flex = ThumbFlex.liquid(ThumbFlex.BLOB, theme.blob.liquidity);
     const f = this.thumb.stepFlex(theme, dt, target, follow, this.held, PILL, BLOB, flex);
     const lift = Math.min(Math.max(f.lift, 0), 1);

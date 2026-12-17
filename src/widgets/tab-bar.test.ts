@@ -69,3 +69,17 @@ test('arrow keys step through the tabs and stop at the ends', () => {
   run(t, 2);
   assert.equal(t.selected, 1);
 });
+
+test('a tap on a far tab glides the drop there, not as fast as a drag follows the finger', () => {
+  const t = new TabBar(tabs, 2);
+  const f0 = run(t);
+  const [from, to] = [f0.tabs[2]!.x, f0.tabs[0]!.x];
+  t.down(f0.tabs[0]!);
+  // Five frames held, about as long as a click.
+  const f = run(t, 5);
+  const travelled = (from - f.drop.center().x) / (from - to);
+  assert.ok(travelled > 0.05 && travelled < 0.6, `the drop is ${Math.round(travelled * 100)}% of the way`);
+  t.up(f0.tabs[0]!);
+  assert.equal(run(t, 150).drop.center().x, to);
+  assert.equal(t.selected, 0);
+});
