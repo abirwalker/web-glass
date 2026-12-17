@@ -89,7 +89,9 @@ export class Adapter {
       if (e.isDark && e.mean > toLight) e.isDark = false;
       else if (!e.isDark && e.mean < toDark) e.isDark = true;
     }
-    let moving = e.dark.step(e.isDark ? 1 : 0, tuning(0.32, 1), this.dt);
+    // Slower than rust-glass's 0.32: at that pace a light passing behind a button read as a
+    // sudden flash of white glass rather than the glass changing.
+    let moving = e.dark.step(e.isDark ? 1 : 0, tuning(0.7, 1), this.dt);
     moving = e.boost.step(Math.min(e.dev * 4, 1), tuning(0.4, 1), this.dt) || moving;
     if (moving) this.animating = true;
     return { darkness: clamp01(e.dark.value), shadowBoost: clamp01(e.boost.value) };

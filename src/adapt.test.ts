@@ -36,6 +36,9 @@ test('later changes fade, with hysteresis over mid tones', () => {
   a.begin(theme, 1 / 60);
   const mid = a.backdrop(key, true).darkness;
   assert.ok(mid > 0 && mid < 1, `${mid}`);
+  // A quarter of a second in it is still on its way, so a light passing by does not flash.
+  const quarter = frames(a, key, 14).darkness;
+  assert.ok(quarter > 0.2 && quarter < 0.8, `${quarter}`);
   assert.equal(frames(a, key, 90).darkness, 1);
   // 0.4 is between the thresholds: it stays dark until the content is really bright.
   a.apply([[key, 0.4, 0]]);
