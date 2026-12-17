@@ -6,11 +6,13 @@ import { SpringRect, Tuning } from '../src/animation.ts';
 import { Rect, rect, vec2, Vec2 } from '../src/geometry.ts';
 import { Corner, Glass, glassShape, Material } from '../src/material.ts';
 import { Renderer } from '../src/gpu/renderer.ts';
+import { ICONS, type Icon } from '../src/icon.ts';
 import { Surface, Theme } from '../src/theme.ts';
 import { Context } from '../src/ui/context.ts';
 import { listen } from '../src/ui/dom.ts';
 import { Ui } from '../src/ui/ui.ts';
 import { Button } from '../src/widgets/button.ts';
+import { ScrollArea } from '../src/widgets/scroll.ts';
 import { Segmented } from '../src/widgets/segmented.ts';
 import { Slider } from '../src/widgets/slider.ts';
 import { Switch } from '../src/widgets/switch.ts';
@@ -166,6 +168,10 @@ function heading(ui: Ui, name: string, value?: string) {
   });
 }
 
+// The panel's content scrolls under its edges, fading out there.
+const panelScroll = new ScrollArea({ fade: 18, padding: { x: 24, y: 20 } });
+const iconNames = (Object.keys(ICONS) as Icon[]).map(icon => [icon, icon.replace(/(?<=[a-z])(?=[A-Z0-9])/g, ' ')] as const);
+
 function panelContent(ui: Ui) {
   heading(ui, 'Glass tint', `${Math.round(tint.value * 100)}%`);
   ui.slider(tint);
@@ -181,6 +187,15 @@ function panelContent(ui: Ui) {
   ui.space(8);
   ui.strong('Panel');
   ui.segmented(panelKind);
+  ui.space(8);
+  heading(ui, 'Icons', `${iconNames.length}`);
+  for (const [icon, name] of iconNames) {
+    ui.horizontal(row => {
+      row.icon(icon, 20);
+      row.space(4);
+      row.label(name);
+    });
+  }
 }
 
 const passInfo = document.querySelector<HTMLElement>('#passes')!;
@@ -227,7 +242,7 @@ function frame(now: number) {
   const panelGlass = Glass.of(box, 28, PANELS[panelKind.selected]!);
   ctx.adapter.prepare(panelKey, panelGlass, false);
   paint.addGlass(panelGlass);
-  panelContent(new Ui(ctx, box.shrink2(vec2(24, 20)), 'panel', Surface.glass(0)));
+  new Ui(ctx, box, 'panel', Surface.glass(0)).scroll(panelScroll, panelContent);
   ctx.end();
 
   renderer.render(backdrop, paint, { ppp });
