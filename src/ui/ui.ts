@@ -16,6 +16,7 @@ import { Surface } from '../theme.ts';
 import type { TextStyle } from '../gpu/text.ts';
 import type { Icon } from '../icon.ts';
 import type { ImageFit, Picture } from '../picture.ts';
+import type { Alert } from '../widgets/alert.ts';
 import { Button, buttonContent } from '../widgets/button.ts';
 import type { ButtonGroup } from '../widgets/button-group.ts';
 import { graphemeStops, type EditableText, type TextField } from '../widgets/text-field.ts';
@@ -274,11 +275,11 @@ export class Ui {
 
   // Draws `button` with its surface and label at opacity `fade`, so a menu button can hand its
   // glass over to its menu. Returns where its surface was drawn.
-  private drawButton(button: Button, fade: number, expanded?: boolean): { clicked: boolean; rect: Rect } {
+  private drawButton(button: Button, fade: number, expanded?: boolean, overrideRect?: Rect): { clicked: boolean; rect: Rect } {
     this.ctx.claim(button, 'Button');
     const glyphs = this.ctx.paint.glyphs;
     const measure = (label: string, size: number) => glyphs?.layout(label, { size, weight: 600 }).width ?? 0;
-    const rect = this.allocate(button.measure(this.ctx.theme, measure));
+    const rect = overrideRect ?? this.allocate(button.measure(this.ctx.theme, measure));
     const id = this.nextId();
     const r = this.interact(id, rect, 'click');
     this.ctx.focusable(id, rect);
@@ -1140,6 +1141,161 @@ export class Ui {
         sheet.wasOpen = false;
       }
       return out;
+    });
+  }
+
+  /**
+   * Draws `alert` centered on the `modal` layer over a dimmed scrim. Clicking outside does not
+   * dismiss it; choosing an action or pressing Escape closes it and returns the chosen action's
+   * index, or `null` when nothing was chosen this frame.
+   */
+  alert(alert: Alert): number | null {
+    const ctx = this.ctx;
+    const id = this.nextId();
+    const wasOpen = alert.wasOpen;
+    if (alert.open && !wasOpen) {
+      const opener = ctx.focused() ?? ctx.lastClicked();
+      alert.opener = opener ? { id: opener, byKey: ctx.isFocusByKey() } : null;
+    } else if (!alert.open && wasOpen) {
+      if (alert.opener && ctx.isFocusByKey()) ctx.setFocus(alert.opener.id, true);
+      alert.opener = null;
+    }
+    const fr = alert.frame(ctx.screen, ctx.theme, ctx.dt);
+    if (!fr) {
+      alert.wasOpen = false;
+      return null;
+    }
+    if (fr.moving) ctx.requestRepaint();
+    const p = ctx.paint;
+    const layer = ctx.layer(id, 'modal');
+    return ctx.withLayer(layer, () => {
+      const [oldClip, oldMask, oldOpacity] = [p.clip, p.mask, p.opacity];
+      p.clip = Rect.EVERYTHING;
+      p.mask = 0;
+      p.fill(ctx.screen, 0, Color.black(0.32 * fr.scrim));
+      // Alerts require an explicit choice, so the scrim blocks input below without dismissing.
+      if (alert.open) {
+        ctx.interact(`${id}/scrim`, ctx.screen, 'hover');
+        ctx.interact(`${id}/panel`, fr.shape, 'hover');
+      }
+
+      const glass = Glass.of(fr.shape, Corner.radius(fr.radius), ctx.theme.thick).withPresence(fr.presence);
+      const surface = backdropSurface(ctx.adapter.prepare(alert.key, glass, false));
+      p.addGlass(glass);
+
+      if (alert.open) ctx.describe(`${id}/dialog`, fr.shape, { role: 'alertdialog', label: alert.title });
+
+      let chosen: number | null = null;
+      const drawBody = () => {
+        p.clip = fr.shape.shrink(1);
+        p.opacity = fr.show;
+        const padX = 22;
+        const innerW = Math.max(fr.shape.width() - padX * 2, 120);
+        const cx = fr.shape.center().x;
+        let y = fr.shape.min.y + 22;
+
+        if (alert.icon) {
+          const destructive = alert.actions.some(a => a.kind === 'destructive');
+          p.icon(vec2(cx, y + 14), 28, alert.icon, destructive ? Color.RED : ctx.theme.accent);
+          y += 38;
+        }
+
+        const glyphs = p.glyphs;
+        const titleStyle: TextStyle = { size: 16, weight: 600 };
+        const titleLh = Math.ceil((glyphs?.layout('Hg', titleStyle).height ?? 16) * 1.15);
+        const titleMeasure = (s: string) => (glyphs ? glyphs.layout(s, titleStyle).width : s.length * 9);
+        const titleLines = wrap(alert.title, innerW, titleMeasure);
+        const titleTop = y;
+        for (const line of titleLines) {
+          const text = alert.title.slice(line.start, line.end).trimEnd();
+          if (glyphs && text) {
+            const l = glyphs.layout(text, titleStyle);
+            p.text(vec2(cx - l.width * 0.5, y + (titleLh - l.height) * 0.5), l, surface.textColor());
+          }
+          y += titleLh;
+        }
+        ctx.describe(`${id}/title`, Rect.fromMinSize(vec2(fr.shape.min.x + padX, titleTop), vec2(innerW, Math.max(y - titleTop, titleLh))), {
+          role: 'text', label: alert.title,
+        });
+
+        if (alert.message) {
+          y += 8;
+          const msgStyle: TextStyle = { size: 13 };
+          const msgLh = Math.ceil((glyphs?.layout('Hg', msgStyle).height ?? 13) * 1.2);
+          const msgMeasure = (s: string) => (glyphs ? glyphs.layout(s, msgStyle).width : s.length * 7);
+          const msgLines = wrap(alert.message, innerW, msgMeasure);
+          const msgTop = y;
+          for (const line of msgLines) {
+            const text = alert.message.slice(line.start, line.end).trimEnd();
+            if (glyphs && text) {
+              const l = glyphs.layout(text, msgStyle);
+              p.text(vec2(cx - l.width * 0.5, y + (msgLh - l.height) * 0.5), l, surface.secondaryColor());
+            }
+            y += msgLh;
+          }
+          ctx.describe(`${id}/message`, Rect.fromMinSize(vec2(fr.shape.min.x + padX, msgTop), vec2(innerW, Math.max(y - msgTop, msgLh))), {
+            role: 'text', label: alert.message,
+          });
+        }
+
+        y += 20;
+        const btnH = ctx.theme.controlHeight;
+        const btnUi = new Ui(ctx, Rect.fromMinSize(vec2(fr.shape.min.x + padX, y), vec2(innerW, btnH)), `${id}/actions`, surface);
+        btnUi.clip = fr.shape.shrink(1);
+        const count = alert.buttons.length;
+        if (count === 2) {
+          const gap = 10;
+          const w = (innerW - gap) * 0.5;
+          for (let i = 0; i < 2; i++) {
+            const box = Rect.fromMinSize(vec2(fr.shape.min.x + padX + i * (w + gap), y), vec2(w, btnH)).snap(ctx.pixelsPerPoint);
+            if (btnUi.drawButton(alert.buttons[i]!, 1, undefined, box).clicked) {
+              chosen = i;
+              alert.open = false;
+            }
+          }
+          y += btnH;
+        } else {
+          const gap = 8;
+          for (let i = 0; i < count; i++) {
+            const box = Rect.fromMinSize(vec2(fr.shape.min.x + padX, y), vec2(innerW, btnH)).snap(ctx.pixelsPerPoint);
+            if (btnUi.drawButton(alert.buttons[i]!, 1, undefined, box).clicked) {
+              chosen = i;
+              alert.open = false;
+            }
+            y += btnH + (i < count - 1 ? gap : 0);
+          }
+        }
+
+        const totalH = (y - fr.shape.min.y) + 20;
+        if (alert.open && alert.measure(totalH)) ctx.requestRepaint();
+      };
+
+      if (alert.open) drawBody();
+      else if (fr.show > 0.01) ctx.withInert(drawBody);
+
+      [p.clip, p.mask, p.opacity] = [oldClip, oldMask, oldOpacity];
+
+      let closedByKey = false;
+      if (alert.open && alert.escapeCancels && alert.settled() && ctx.isTopModal(layer) && ctx.takeKey('Escape')) {
+        const cancel = alert.actions.findIndex(a => a.kind === 'cancel');
+        if (cancel >= 0) chosen = cancel;
+        else if (alert.actions.length === 1) chosen = 0;
+        alert.open = false;
+        closedByKey = true;
+      }
+
+      if (alert.open) {
+        ctx.modalLayer(layer);
+        alert.wasOpen = true;
+      } else {
+        ctx.clearLayer(layer);
+        if (wasOpen || alert.opener) {
+          if (alert.opener && (closedByKey || ctx.isFocusByKey())) ctx.setFocus(alert.opener.id, true);
+          alert.opener = null;
+        }
+        alert.wasOpen = false;
+      }
+      return chosen;
     });
   }
 
