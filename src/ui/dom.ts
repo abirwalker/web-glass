@@ -201,6 +201,8 @@ class AccessMirror implements AccessHost {
     if (n.role === 'slider') {
       const input = document.createElement('input');
       input.type = 'range';
+      // Like every mirror element, reached through the canvas rather than the page's tab order.
+      input.tabIndex = -1;
       input.addEventListener('input', () => ctx.accessAction(id, { kind: 'set', value: Number(input.value) }));
       el = input;
     } else if (n.role === 'text' || n.role === 'progressbar' || n.role === 'img') {
