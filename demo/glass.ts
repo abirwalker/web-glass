@@ -359,6 +359,8 @@ function frame(now: number) {
     resetPanels();
     demoSheet.open = false;
   }
+  // Keep the top toast clear of the tab bar when the bar sits at the top.
+  toasts.inset = tabPlace.selected === 0 ? 96 : 18;
   const acted = ui.toast(toasts);
   if (acted !== null && acted === undoToastId && undoTargets) {
     panels.forEach((panel, i) => {

@@ -206,4 +206,9 @@ test('bottom placement stacks upward and reduced motion skips slide and scale', 
   // Newest ('Second') sits closest to the bottom edge, 'First' sits above it.
   assert.ok(f.items[0]!.shape.min.y > f.items[1]!.shape.min.y, 'newest at bottom, older stacked upward');
   assert.equal(Math.round(f.items[0]!.shape.max.y), SCREEN.max.y - 18, 'no slide offset under reduced motion');
+
+  const cleared = new Toast({ placement: 'top', inset: 96, duration: 5 });
+  cleared.show('Below bar');
+  const topFrame = cleared.frame(SCREEN, theme, 1, 1 / 60);
+  assert.equal(Math.round(topFrame.items[0]!.shape.min.y), 96, 'respects custom edge inset');
 });

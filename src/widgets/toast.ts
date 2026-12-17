@@ -24,6 +24,8 @@ export interface ToastOptions {
   maxVisible?: number;
   /** Vertical gap between stacked toasts, in points. The default is 8. */
   gap?: number;
+  /** Distance from the top or bottom edge of the screen, in points. The default is 18. */
+  inset?: number;
 }
 
 export interface ToastItemOptions {
@@ -88,6 +90,7 @@ export class Toast {
   duration: number;
   maxVisible: number;
   gap: number;
+  inset: number;
   private nextId = 1;
   private entries: Entry[] = [];
 
@@ -96,6 +99,7 @@ export class Toast {
     this.duration = options.duration ?? 3.5;
     this.maxVisible = Math.max(options.maxVisible ?? 3, 1);
     this.gap = options.gap ?? 8;
+    this.inset = options.inset ?? EDGE_MARGIN;
   }
 
   /** Shows a toast and returns its id, which {@link Ui.toast} returns if its action is clicked. */
@@ -173,7 +177,7 @@ export class Toast {
 
     let moving = false;
     let nextWake = Infinity;
-    let cursor = this.placement === 'top' ? screen.min.y + EDGE_MARGIN : screen.max.y - EDGE_MARGIN;
+    let cursor = this.placement === 'top' ? screen.min.y + this.inset : screen.max.y - this.inset;
     const kept: Entry[] = [];
     const items: ToastItemFrame[] = [];
 
