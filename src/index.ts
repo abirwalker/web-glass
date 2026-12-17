@@ -20,14 +20,17 @@ export { Context, type Key, type Order, type Response, type ScrollInput, type Se
 export { listen } from './ui/dom.ts';
 export { runFrames, type FrameLoop } from './ui/loop.ts';
 export { Ui, type Align, type MenuItemOptions } from './ui/ui.ts';
+export { Alert, type AlertAction, type AlertActionKind, type AlertFrame, type AlertOptions } from './widgets/alert.ts';
 export { Button, type ButtonKind, type ButtonOptions, type ButtonSize } from './widgets/button.ts';
 export { ButtonGroup, type ButtonGroupItem } from './widgets/button-group.ts';
 export { Checkbox, RadioGroup } from './widgets/checkbox.ts';
 export { Popup } from './widgets/popup.ts';
 export { ScrollArea } from './widgets/scroll.ts';
 export { Segmented, type MeasureLabel, type SegmentedOptions } from './widgets/segmented.ts';
+export { Sheet, type SheetFrame, type SheetOptions, type SheetPlacement } from './widgets/sheet.ts';
 export { Slider, type SliderOptions } from './widgets/slider.ts';
 export { Switch, type SwitchOptions } from './widgets/switch.ts';
 export { TabBar, type Tab } from './widgets/tab-bar.ts';
 export { TextArea, type TextAreaOptions } from './widgets/text-area.ts';
 export { EditableText, TextField, type TextFieldOptions } from './widgets/text-field.ts';
+export { Toast, type ToastFrame, type ToastItemFrame, type ToastItemOptions, type ToastOptions, type ToastPlacement } from './widgets/toast.ts';

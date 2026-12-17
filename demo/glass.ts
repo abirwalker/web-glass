@@ -3,8 +3,8 @@
 // tooltips, a tab bar whose selection flows like a drop, a clear circle and two drops that fuse.
 // The Photo backdrop is a picture the library draws itself, under the glass.
 import {
-  Button, ButtonGroup, Checkbox, Context, Corner, Glass, glassShape, ICONS, listen, Material, newKey, Picture, Popup, RadioGroup, Rect, rect,
-  Renderer, runFrames, ScrollArea, Segmented, Slider, SpringRect, Surface, Switch, TabBar, TextArea, TextField, Theme, Tuning, Ui, Vec2, vec2,
+  Alert, Button, ButtonGroup, Checkbox, Color, Context, Corner, Glass, glassShape, ICONS, listen, Material, newKey, Picture, Popup, RadioGroup, Rect, rect,
+  Renderer, runFrames, ScrollArea, Segmented, Sheet, Slider, SpringRect, Surface, Switch, TabBar, TextArea, TextField, Theme, Toast, Tuning, Ui, Vec2, vec2,
   type Icon,
 } from '../src/index.ts';
 
@@ -177,6 +177,20 @@ const sceneMenu = new Button('Glow', { icon: 'Photo', minWidth: 122 });
 const scenePopup = new Popup(220);
 const pause = new Button('Pause', { kind: 'prominent', icon: 'Pause' });
 const reset = new Button('Reset panels', { kind: 'clear', icon: 'Window' });
+const openSheet = new Button('Sheet', { kind: 'clear', icon: 'Layers' });
+const demoSheet = new Sheet({ title: 'Sheet options', width: 380 });
+const sheetPlacement = new Segmented(['Center', 'Bottom'], 0, measureLabel);
+const confirmResetBtn = new Button('Reset all panels', { kind: 'tinted', tint: Color.RED, icon: 'Trash' });
+const closeSheetBtn = new Button('Done', { kind: 'prominent' });
+const resetAlert = new Alert({
+  title: 'Reset all panels?',
+  message: 'Both panels will glide back to their starting positions.',
+  icon: 'Window',
+  actions: [{ label: 'Cancel', kind: 'cancel' }, { label: 'Reset', kind: 'destructive' }],
+});
+const toasts = new Toast({ placement: 'top', duration: 3.5 });
+let undoTargets: Rect[] | null = null;
+let undoToastId: number | null = null;
 
 // A name on the left and its value on the right, over a control.
 function heading(ui: Ui, name: string, value?: string) {
@@ -305,8 +319,14 @@ function frame(now: number) {
     if (step !== null) scenes.value = (scenes.value + (step === 0 ? SCENES - 2 : 0)) % SCENES + 1;
     if (r.button(pause)) animate.toggle();
     r.tooltip(`${animate.on ? 'Pause' : 'Play'} the backdrop (M)`);
-    if (r.button(reset)) for (const panel of panels) panel.target = panel.home;
+    if (r.button(reset)) {
+      undoTargets = panels.map(p => p.target);
+      for (const panel of panels) panel.target = panel.home;
+      undoToastId = toasts.show('Panels reset', { icon: 'Check', iconColor: Color.GREEN, action: 'Undo' });
+    }
     r.tooltip('Move the panels back to where they started');
+    if (r.button(openSheet)) demoSheet.open = true;
+    r.tooltip('Open the modal sheet and alert demo');
   }, 'center');
 
   paint.addGlass(Glass.of(Rect.fromCenterSize(vec2(width - 90, 90), vec2(72, 72)), Corner.CAPSULE, Material.CLEAR));
@@ -319,6 +339,31 @@ function frame(now: number) {
   ], Material.REGULAR).withFuse(28));
 
   for (const panel of panels) drawPanel(panel, dt);
+  ui.sheet(demoSheet, s => {
+    s.strong('Placement');
+    if (s.segmented(sheetPlacement)) demoSheet.placement = sheetPlacement.selected === 0 ? 'center' : 'bottom';
+    s.space(8);
+    s.secondary('Press Escape or click outside to close. Tab stays inside the sheet.');
+    s.space(12);
+    s.horizontal(actions => {
+      if (actions.button(confirmResetBtn)) resetAlert.open = true;
+      if (actions.button(closeSheetBtn)) demoSheet.open = false;
+    });
+  });
+  if (ui.alert(resetAlert) === 1) {
+    undoTargets = panels.map(p => p.target);
+    for (const panel of panels) panel.target = panel.home;
+    demoSheet.open = false;
+    undoToastId = toasts.show('Panels reset', { icon: 'Check', iconColor: Color.GREEN, action: 'Undo' });
+  }
+  const acted = ui.toast(toasts);
+  if (acted !== null && acted === undoToastId && undoTargets) {
+    panels.forEach((panel, i) => {
+      if (undoTargets?.[i]) panel.target = undoTargets[i]!;
+    });
+    undoTargets = null;
+    undoToastId = null;
+  }
   ctx.end();
   // A backdrop picked by hand starts the wait again.
   cycled = cycle.on && scenes.value === sceneBefore ? cycled + dt : 0;
