@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { ScrollArea } from './scroll.ts';
+import { BAR_INSET, BAR_WIDTH, barEnds, ScrollArea } from './scroll.ts';
 
 const DT = 1 / 60;
 // Runs `n` frames from `t` seconds and returns the time after them and the last frame.
@@ -78,4 +78,14 @@ test('the bar shows while it moves and fades after a rest', () => {
   a.wheel(100, 0.1);
   assert.ok(run(a, 0.1, 30).f.bar > 0.9);
   assert.ok(run(a, 0.6, 150).f.bar < 0.01);
+});
+
+test('the bar starts below a rounded corner, clear of its curve', () => {
+  assert.equal(barEnds(0), 6);
+  const r = 28;
+  const ends = barEnds(r);
+  // Where the bar's outer edge meets the corner's circle, measured from the top.
+  const x = r - BAR_INSET - BAR_WIDTH;
+  assert.ok(ends > r - Math.sqrt(r * r - x * x) + 4, `${ends}`);
+  assert.ok(ends < r, 'but not past the corner');
 });

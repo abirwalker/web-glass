@@ -22,6 +22,23 @@ export interface ScrollFrame {
   readonly moving: boolean;
 }
 
+/** Points between the scroll bar and the area's right edge. */
+export const BAR_INSET = 4;
+/** Width of the scroll bar, wider while the pointer is on it. */
+export const BAR_WIDTH = 4;
+
+/**
+ * Room above and below the scroll bar's track. In a rounded corner it starts where the curve has
+ * moved in past the bar, plus a margin, so the bar never pokes out of it.
+ */
+export function barEnds(corner: number): number {
+  const r = Math.max(corner, 0);
+  const x = r - BAR_INSET - BAR_WIDTH;
+  // Continuous corners curve in further than circles, by up to about a fifth of the radius.
+  const curve = x > 0 ? r - Math.sqrt(r * r - x * x) : r;
+  return Math.max(6, curve * 1.2 + 6);
+}
+
 /** Seconds the bar stays after the content stops, before it fades. */
 export const BAR_REST = 0.9;
 // iOS's normal deceleration rate, 0.998 per millisecond, as an exponential rate per second.
@@ -39,6 +56,8 @@ export class ScrollArea {
   fade: number;
   /** Room between the area's edges and its content, in points: `x` on the sides, `y` at the top and bottom. */
   padding: { readonly x: number; readonly y: number };
+  /** Corner radius of what the area sits in, so the scroll bar stays clear of a rounded corner. */
+  corner: number;
   /** @internal Where on the scroll bar the pointer holds it. */
   barGrab = 0;
 
@@ -55,10 +74,11 @@ export class ScrollArea {
   private readonly barSpring = new Spring(0);
   private lastMove = -Infinity;
 
-  constructor(options: { height?: number; fade?: number; padding?: { x: number; y: number } } = {}) {
+  constructor(options: { height?: number; fade?: number; padding?: { x: number; y: number }; corner?: number } = {}) {
     this.height = options.height;
     this.fade = options.fade ?? 0;
     this.padding = options.padding ?? { x: 0, y: 0 };
+    this.corner = options.corner ?? 0;
   }
 
   /** How far the content is scrolled, in points. */

@@ -147,6 +147,7 @@ function drawBackdrop(t: number) {
 
 // The panel follows a drag on a spring, so it moves like rust-glass's windows.
 const PANEL_HOME = rect(80, 90, 340, 302);
+const PANEL_CORNER = 28;
 const panel = new SpringRect(PANEL_HOME);
 let panelTarget = PANEL_HOME;
 let grab = Vec2.ZERO;
@@ -169,7 +170,7 @@ function heading(ui: Ui, name: string, value?: string) {
 }
 
 // The panel's content scrolls under its edges, fading out there.
-const panelScroll = new ScrollArea({ fade: 18, padding: { x: 24, y: 20 } });
+const panelScroll = new ScrollArea({ fade: 18, padding: { x: 24, y: 20 }, corner: PANEL_CORNER });
 const iconNames = (Object.keys(ICONS) as Icon[]).map(icon => [icon, icon.replace(/(?<=[a-z])(?=[A-Z0-9])/g, ' ')] as const);
 
 function panelContent(ui: Ui) {
@@ -239,7 +240,7 @@ function frame(now: number) {
   if (drag.pressed && drag.pointer) grab = drag.pointer.sub(panelTarget.min);
   if (drag.held && drag.pointer) panelTarget = Rect.fromMinSize(drag.pointer.sub(grab), panelTarget.size());
   // It keeps its light look, as its controls are drawn for light glass, but deepens its shadow over busy content.
-  const panelGlass = Glass.of(box, 28, PANELS[panelKind.selected]!);
+  const panelGlass = Glass.of(box, PANEL_CORNER, PANELS[panelKind.selected]!);
   ctx.adapter.prepare(panelKey, panelGlass, false);
   paint.addGlass(panelGlass);
   new Ui(ctx, box, 'panel', Surface.glass(0)).scroll(panelScroll, panelContent);

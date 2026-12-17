@@ -14,7 +14,7 @@ import { Surface } from '../theme.ts';
 import type { TextStyle } from '../gpu/text.ts';
 import type { Icon } from '../icon.ts';
 import { Button, buttonContent } from '../widgets/button.ts';
-import { BAR_REST, type ScrollArea } from '../widgets/scroll.ts';
+import { BAR_INSET, BAR_REST, BAR_WIDTH, barEnds, type ScrollArea } from '../widgets/scroll.ts';
 import type { Segmented } from '../widgets/segmented.ts';
 import { Slider } from '../widgets/slider.ts';
 import { Switch } from '../widgets/switch.ts';
@@ -346,7 +346,7 @@ export class Ui {
     const drawn = this.scrollBar(area, view, f0.offset);
     if (drawn && f0.bar > 0.004) {
       const wide = grab && (grab.hovered || grab.held) ? 3 : 0;
-      const r = new Rect(vec2(view.max.x - 4 - 4 - wide, drawn.top), vec2(view.max.x - 4, drawn.top + drawn.length));
+      const r = new Rect(vec2(view.max.x - BAR_INSET - BAR_WIDTH - wide, drawn.top), vec2(view.max.x - BAR_INSET, drawn.top + drawn.length));
       p.fill(r, Corner.CAPSULE, Color.black(0.38).lerp(Color.white(0.45), this.surface.darkness()).fade(f0.bar));
     }
     if (f0.moving) ctx.requestRepaint();
@@ -358,8 +358,9 @@ export class Ui {
   private scrollBar(area: ScrollArea, view: Rect, offset = area.offset) {
     const max = area.max();
     if (max <= 1) return null;
-    const trackTop = view.min.y + 6;
-    const track = view.height() - 12;
+    const ends = barEnds(area.corner);
+    const trackTop = view.min.y + ends;
+    const track = view.height() - ends * 2;
     if (track < 8) return null;
     const full = Math.min(Math.max((view.height() / (max + view.height())) * track, Math.min(28, track)), track);
     const over = Math.abs(offset - Math.min(Math.max(offset, 0), max));
