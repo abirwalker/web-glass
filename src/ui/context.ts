@@ -162,9 +162,14 @@ export class Context {
   private focus: string | null = null;
   private focusByKey = false;
   private focusList: string[] = [];
+  private focusItems: { id: string; layer: number }[] = [];
   private readonly drawn = new Set<object>();
   private readonly warned = new WeakSet<object>();
   private focusSeen = false;
+  private clickedId: string | null = null;
+  private frameModal: number | null = null;
+  private prevModal: number | null = null;
+  private inert = false;
   private readonly sizes = new Map<string, Vec2>();
 
   constructor(theme = new Theme()) {
@@ -299,8 +304,11 @@ export class Context {
       this.keys.splice(i, 1);
     }
     this.focusList = [];
+    this.focusItems = [];
     this.drawn.clear();
     this.focusSeen = false;
+    this.clickedId = null;
+    this.frameModal = null;
     this.current = this.layer('content', 'content');
     this.paint.layer = this.current;
   }
@@ -321,7 +329,7 @@ export class Context {
 
   /** Tells assistive technology what control `id` at `rect` is. Call it every frame the control shows. */
   describe(id: string, rect: Rect, info: AccessInfo) {
-    if (this.accessHost) this.nodes.push({ ...info, id, rect, layer: this.current });
+    if (this.accessHost && !this.inert) this.nodes.push({ ...info, id, rect, layer: this.current });
   }
   /** A screen reader acted on control `id`. The control sees it in the next frame. */
   accessAction(id: string, action: AccessAction) {
@@ -349,6 +357,25 @@ export class Context {
     }
     if (this.releasedNow || !this.down) this.active = null;
     if (this.focus !== null && !this.focusSeen) this.focus = null;
+    const modal = this.frameModal;
+    const items = modal === null
+      ? this.focusItems
+      : this.focusItems.filter(f => this.compareLayers(f.layer, modal) >= 0);
+    this.focusList = items.map(f => f.id);
+    if (modal !== null && (this.focus === null || !this.focusList.includes(this.focus))) {
+      if (this.focusByKey && this.focusList.length > 0) {
+        // Keyboard open lands inside the modal instead of leaving focus behind the scrim.
+        this.focus = this.focusList[0]!;
+        this.repaint = true;
+      } else if (this.focus !== null) {
+        this.focus = null;
+      }
+    }
+    if (this.editing && this.focus !== this.editing.id) {
+      this.editing = null;
+      this.textHost?.stop();
+    }
+    this.prevModal = modal;
     if (this.queued.length) this.repaint = true;
     const shown = [...this.layers.keys()].filter(i => this.layers[i]!.used === this.frameNo);
     shown.sort((a, b) => this.compareLayers(a, b) || a - b);
@@ -356,7 +383,8 @@ export class Context {
     if (this.accessHost) {
       // Read in the order they are seen: a layer in front, such as a menu, after what is under it.
       const rank = new Map(shown.map((l, i) => [l, i]));
-      const nodes = this.nodes.map((n, i) => ({ n, i })).sort((a, b) => (rank.get(a.n.layer) ?? 0) - (rank.get(b.n.layer) ?? 0) || a.i - b.i);
+      const visible = modal === null ? this.nodes : this.nodes.filter(n => this.compareLayers(n.layer, modal) >= 0);
+      const nodes = visible.map((n, i) => ({ n, i })).sort((a, b) => (rank.get(a.n.layer) ?? 0) - (rank.get(b.n.layer) ?? 0) || a.i - b.i);
       this.accessHost.update(nodes.map(({ n }) => n), this.focus, this.focusByKey);
     }
     this.nodes = [];
@@ -418,12 +446,58 @@ export class Context {
     return top >= 0 ? (this.hits[top]!.text ?? null) : null;
   }
 
-  /** Gives keyboard focus to `id`, or takes it away with `null`. */
-  setFocus(id: string | null) {
+  /** Gives keyboard focus to `id`, or takes it away with `null`. `byKey` shows the focus ring and moves screen reader focus. */
+  setFocus(id: string | null, byKey?: boolean) {
+    const nextKey = id === null ? false : (byKey ?? this.focusByKey);
+    if (this.focus !== id || this.focusByKey !== nextKey) this.repaint = true;
     this.focus = id;
     // Given by a control drawn this frame, which may have passed focusable() already.
     this.focusSeen = id !== null;
-    if (id === null) this.focusByKey = false;
+    this.focusByKey = nextKey;
+    if (id !== null && byKey) this.revealing = true;
+  }
+
+  /** Control that currently has focus, or `null`. */
+  focused(): string | null {
+    return this.focus;
+  }
+
+  /** Whether current focus came from the keyboard or a screen reader. */
+  isFocusByKey(): boolean {
+    return this.focusByKey;
+  }
+
+  /** Control clicked this frame, or `null`. */
+  lastClicked(): string | null {
+    return this.clickedId;
+  }
+
+  /** Marks `layer` as an active modal this frame, trapping Tab and screen readers above it. */
+  modalLayer(layer: number) {
+    if (this.frameModal === null || this.compareLayers(layer, this.frameModal) > 0) this.frameModal = layer;
+  }
+
+  /** Runs `f` with everything it draws painted normally, but ignored by input, Tab and screen readers. */
+  withInert<R>(f: () => R): R {
+    const old = this.inert;
+    this.inert = true;
+    try {
+      return f();
+    } finally {
+      this.inert = old;
+    }
+  }
+
+  /** Drops hits, Tab stops and screen reader nodes added on `layer` this frame, when a modal just closed. */
+  clearLayer(layer: number) {
+    this.hits = this.hits.filter(h => h.layer !== layer);
+    this.focusItems = this.focusItems.filter(f => f.layer !== layer);
+    this.nodes = this.nodes.filter(n => n.layer !== layer);
+  }
+
+  /** Whether no other open modal sat above `layer` in the last frame. */
+  isTopModal(layer: number): boolean {
+    return this.prevModal === null || this.compareLayers(layer, this.prevModal) >= 0;
   }
 
   /** Takes what the text host reported for the text field `id` since the last frame. */
@@ -447,6 +521,12 @@ export class Context {
 
   /** Registers `rect` as control `id` for this frame and returns how it was used. */
   interact(id: string, rect: Rect, sense: Sense, clip: Rect = Rect.EVERYTHING, text?: TextKind): Response {
+    if (this.inert) {
+      return {
+        id, rect, hovered: false, held: false, pressed: false, released: false,
+        clicked: false, focused: false, delta: Vec2.ZERO, pointer: null,
+      };
+    }
     const visible = rect.intersect(clip);
     if (visible.width() > 0 && visible.height() > 0) this.hits.push({ id, rect: visible, sense, layer: this.current, text });
     const hovered = this.hovered === id && (this.active === null || this.active === id);
@@ -455,9 +535,11 @@ export class Context {
     const keyClick = focused && this.focusByKey && (sense === 'click' || sense === 'press') && (this.takeKey('Enter') || this.takeKey('Space'));
     const accessClick = (sense === 'click' || sense === 'press') && this.takeAccessClick(id);
     const pointerClick = sense === 'press' ? held && this.pressedNow : sense !== 'hover' && held && this.releasedNow && hovered;
+    const clicked = pointerClick || keyClick || accessClick;
+    if (clicked) this.clickedId = id;
     // The app reacts to a click after this frame has drawn what it showed before, so the next
     // frame has to follow without waiting for more input.
-    if (pointerClick || keyClick || accessClick || (held && this.releasedNow)) this.repaint = true;
+    if (clicked || (held && this.releasedNow)) this.repaint = true;
     return {
       id,
       rect,
@@ -465,7 +547,7 @@ export class Context {
       held: held && this.down,
       pressed: held && this.pressedNow,
       released: held && this.releasedNow,
-      clicked: pointerClick || keyClick || accessClick,
+      clicked,
       focused,
       delta: held ? this.delta : Vec2.ZERO,
       pointer: this.pointerAt,
@@ -542,7 +624,8 @@ export class Context {
 
   /** Puts `id`, drawn at `rect`, in the Tab order of this frame. */
   focusable(id: string, rect?: Rect) {
-    this.focusList.push(id);
+    if (this.inert) return;
+    this.focusItems.push({ id, layer: this.current });
     if (this.focus !== id) return;
     this.focusSeen = true;
     if (this.revealing && rect) {
@@ -605,6 +688,8 @@ export class Context {
 
   // Read from the last frame's controls, as the page has to know before the key's default runs.
   private tabLeaves(back: boolean): boolean {
+    // An open modal keeps Tab cycling inside itself instead of leaving to the page.
+    if (this.prevModal !== null) return false;
     const list = this.focusList;
     if (!list.length) return true;
     const at = this.focus === null ? -1 : list.indexOf(this.focus);

@@ -6,10 +6,10 @@
  */
 import type { Rect } from '../geometry.ts';
 
-/** What a control is, by its ARIA role. `text` is a label and `img` a picture, both read and not used. */
+/** What a control is, by its ARIA role. `text` is a label, `img` a picture, `dialog`/`alertdialog` modals, `status` a live announcement. */
 export type Role =
   | 'button' | 'link' | 'checkbox' | 'radio' | 'switch' | 'slider' | 'tab' | 'menuitem' | 'menuitemcheckbox'
-  | 'textbox' | 'progressbar' | 'text' | 'img';
+  | 'textbox' | 'progressbar' | 'text' | 'img' | 'dialog' | 'alertdialog' | 'status';
 
 export interface AccessInfo {
   readonly role: Role;

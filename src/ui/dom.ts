@@ -146,11 +146,13 @@ class AccessMirror implements AccessHost {
   private readonly canvas: HTMLCanvasElement;
   private readonly ctx: Context;
   private readonly host: InputHost;
+  private readonly release: () => void;
 
-  constructor(canvas: HTMLCanvasElement, ctx: Context, host: InputHost) {
+  constructor(canvas: HTMLCanvasElement, ctx: Context, host: InputHost, release: () => void) {
     this.canvas = canvas;
     this.ctx = ctx;
     this.host = host;
+    this.release = release;
     // Opacity 0 rather than hidden, which would take the elements out of what a screen reader reads.
     Object.assign(this.root.style, { position: 'fixed', overflow: 'hidden', opacity: '0', pointerEvents: 'none' });
     canvas.after(this.root);
@@ -170,8 +172,10 @@ class AccessMirror implements AccessHost {
       before = el;
       this.fill(el, n);
     }
+    let removedFocused = false;
     for (const [id, { el }] of this.elements) {
       if (seen.has(id)) continue;
+      if (document.activeElement === el) removedFocused = true;
       el.remove();
       this.elements.delete(id);
     }
@@ -184,6 +188,8 @@ class AccessMirror implements AccessHost {
     this.focus = focus;
     this.focusNode = node?.id ?? null;
     if (moved && byKey && node && node.role !== 'textbox') this.elements.get(node.id)?.el.focus({ preventScroll: true });
+    // Keep keys reaching the canvas if the focused mirror element vanished (such as a closing modal).
+    else if (removedFocused && !this.host.has(document.activeElement)) this.release();
   }
 
   remove() {
@@ -205,7 +211,7 @@ class AccessMirror implements AccessHost {
       input.tabIndex = -1;
       input.addEventListener('input', () => ctx.accessAction(id, { kind: 'set', value: Number(input.value) }));
       el = input;
-    } else if (n.role === 'text' || n.role === 'progressbar' || n.role === 'img') {
+    } else if (n.role === 'text' || n.role === 'progressbar' || n.role === 'img' || n.role === 'dialog' || n.role === 'alertdialog' || n.role === 'status') {
       el = document.createElement('div');
     } else {
       el = document.createElement(n.role === 'textbox' ? 'div' : 'button');
@@ -237,10 +243,14 @@ class AccessMirror implements AccessHost {
       setAttr(el, 'aria-valuetext', fraction ? `${Math.round((n.value ?? 0) * 100)}%` : null);
       return;
     }
-    const text = n.role === 'textbox' ? (n.text ?? '') : n.role === 'img' ? '' : n.label;
+    const dialog = n.role === 'dialog' || n.role === 'alertdialog';
+    const text = n.role === 'textbox' ? (n.text ?? '') : n.role === 'img' || dialog ? '' : n.label;
     if (el.textContent !== text) el.textContent = text;
-    const named = n.role === 'textbox' || n.role === 'img' || (n.role === 'progressbar' && n.label);
+    const named = n.role === 'textbox' || n.role === 'img' || dialog || (n.role === 'progressbar' && n.label);
     setAttr(el, 'aria-label', named ? n.label || null : null);
+    setAttr(el, 'aria-modal', dialog ? 'true' : null);
+    setAttr(el, 'aria-live', n.role === 'status' ? 'polite' : null);
+    setAttr(el, 'aria-atomic', n.role === 'status' ? 'true' : null);
     const checks = n.role === 'checkbox' || n.role === 'radio' || n.role === 'switch' || n.role === 'menuitemcheckbox';
     setAttr(el, 'aria-checked', checks ? String(!!n.checked) : null);
     setAttr(el, 'aria-selected', n.role === 'tab' ? String(!!n.checked) : null);
@@ -277,7 +287,7 @@ export function listen(canvas: HTMLCanvasElement, ctx: Context): () => void {
   };
   const host = new InputHost(canvas, ctx, focusCanvas);
   ctx.textHost = host;
-  const mirror = new AccessMirror(canvas, ctx, host);
+  const mirror = new AccessMirror(canvas, ctx, host, focusCanvas);
   ctx.accessHost = mirror;
   const at = (e: MouseEvent) => {
     const r = canvas.getBoundingClientRect();

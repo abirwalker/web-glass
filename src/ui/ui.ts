@@ -22,6 +22,7 @@ import { graphemeStops, type EditableText, type TextField } from '../widgets/tex
 import { lineOf, wrap, type TextArea } from '../widgets/text-area.ts';
 import { CHECK_BOX, CHECK_GAP, CHECK_ROW, type CheckFrame, type Checkbox, type RadioGroup } from '../widgets/checkbox.ts';
 import { popupPresence, type Popup } from '../widgets/popup.ts';
+import type { Sheet } from '../widgets/sheet.ts';
 import { BAR_INSET, BAR_REST, BAR_WIDTH, barEnds, type ScrollArea, type ScrollFrame } from '../widgets/scroll.ts';
 import type { Segmented } from '../widgets/segmented.ts';
 import { Slider } from '../widgets/slider.ts';
@@ -1022,6 +1023,123 @@ export class Ui {
       p.addGlass(glass);
       p.textCentered(box, l, surface.textColor().fade(e));
       [p.clip, p.mask] = [oldClip, oldMask];
+    });
+  }
+
+  /**
+   * Draws `sheet` on the `modal` layer over a dimmed scrim, with what `f` adds inside it. Traps
+   * Tab focus and screen readers while open, and returns focus to what opened it when closed by
+   * keyboard. Returns what `f` returned, or `undefined` while closed.
+   */
+  sheet<R>(sheet: Sheet, f: (ui: Ui) => R): R | undefined {
+    const ctx = this.ctx;
+    const id = this.nextId();
+    const wasOpen = sheet.wasOpen;
+    if (sheet.open && !wasOpen) {
+      const opener = ctx.focused() ?? ctx.lastClicked();
+      sheet.opener = opener ? { id: opener, byKey: ctx.isFocusByKey() } : null;
+    } else if (!sheet.open && wasOpen) {
+      if (sheet.opener && ctx.isFocusByKey()) ctx.setFocus(sheet.opener.id, true);
+      sheet.opener = null;
+    }
+    const fr = sheet.frame(ctx.screen, ctx.theme, ctx.dt);
+    if (!fr) {
+      sheet.wasOpen = false;
+      return undefined;
+    }
+    if (fr.moving) ctx.requestRepaint();
+    const p = ctx.paint;
+    const layer = ctx.layer(id, 'modal');
+    return ctx.withLayer(layer, () => {
+      const [oldClip, oldMask, oldOpacity] = [p.clip, p.mask, p.opacity];
+      p.clip = Rect.EVERYTHING;
+      p.mask = 0;
+      p.fill(ctx.screen, 0, Color.black(0.32 * fr.scrim));
+      // Only an open sheet blocks input below; a closing sheet hands the window back at once.
+      const scrim = sheet.open ? ctx.interact(`${id}/scrim`, ctx.screen, 'press') : null;
+      if (sheet.open) ctx.interact(`${id}/panel`, fr.shape, 'hover');
+
+      const glass = Glass.of(fr.shape, Corner.radius(fr.radius), ctx.theme.thick).withPresence(fr.presence);
+      const surface = backdropSurface(ctx.adapter.prepare(sheet.key, glass, false));
+      p.addGlass(glass);
+
+      if (sheet.open) ctx.describe(`${id}/dialog`, fr.shape, { role: 'dialog', label: sheet.title || 'Dialog' });
+
+      let out: R | undefined;
+      const drawBody = () => {
+        p.clip = fr.shape.shrink(1);
+        p.opacity = fr.show;
+        let top = fr.shape.min.y;
+        if (sheet.placement === 'bottom') {
+          p.fill(Rect.fromCenterSize(vec2(fr.shape.center().x, top + 10), vec2(36, 5)), Corner.CAPSULE, surface.tertiaryColor());
+          top += 16;
+        }
+        const hasHeader = sheet.title.length > 0 || sheet.closeButton;
+        if (hasHeader) {
+          const headerH = 52;
+          const headerRect = Rect.fromMinSize(vec2(fr.shape.min.x, top), vec2(fr.shape.width(), headerH));
+          const glyphs = p.glyphs;
+          if (sheet.title && glyphs) {
+            const l = glyphs.layout(sheet.title, { size: 17, weight: 600 });
+            const titlePos = vec2(headerRect.min.x + 24, headerRect.center().y - l.height * 0.5);
+            p.text(titlePos, l, surface.textColor());
+            ctx.describe(`${id}/title`, Rect.fromMinSize(titlePos, vec2(l.width, l.height)), { role: 'text', label: sheet.title });
+          }
+          if (sheet.closeButton) {
+            const btnSize = sheet.closeBtn.measure(ctx.theme, () => 0);
+            const btnBox = Rect.fromMinSize(
+              vec2(headerRect.max.x - 16 - btnSize.x, headerRect.center().y - btnSize.y * 0.5),
+              btnSize,
+            );
+            const closeUi = new Ui(ctx, btnBox, `${id}/close`, surface);
+            closeUi.clip = fr.shape.shrink(1);
+            if (closeUi.name('Close').button(sheet.closeBtn)) sheet.open = false;
+          }
+          top += headerH;
+          p.line(vec2(fr.shape.min.x + 20, top), vec2(fr.shape.max.x - 20, top), 1, surface.separatorColor());
+        }
+        const bodyH = Math.max(fr.shape.max.y - top, 24);
+        const bodyRect = Rect.fromMinSize(vec2(fr.shape.min.x, top), vec2(fr.shape.width(), bodyH));
+        const bodyUi = new Ui(ctx, bodyRect, id, surface);
+        bodyUi.clip = fr.shape.shrink(1);
+        let contentH = 0;
+        out = bodyUi.scroll(sheet.scroller, inner => {
+          const res = f(inner);
+          const used = inner.used();
+          contentH = used.height() > 0 ? used.max.y - inner.maxRect.min.y : 0;
+          return res;
+        });
+        const chromeH = (top - fr.shape.min.y) + sheet.scroller.padding.y * 2;
+        if (sheet.open && sheet.measure(chromeH + contentH)) ctx.requestRepaint();
+      };
+
+      if (sheet.open) drawBody();
+      else if (fr.show > 0.01) ctx.withInert(drawBody);
+
+      [p.clip, p.mask, p.opacity] = [oldClip, oldMask, oldOpacity];
+
+      let closedByKey = false;
+      if (sheet.open && sheet.dismissible && sheet.settled() && ctx.isTopModal(layer)) {
+        if (ctx.takeKey('Escape')) {
+          sheet.open = false;
+          closedByKey = true;
+        } else if (scrim?.pressed) {
+          sheet.open = false;
+        }
+      }
+
+      if (sheet.open) {
+        ctx.modalLayer(layer);
+        sheet.wasOpen = true;
+      } else {
+        ctx.clearLayer(layer);
+        if (wasOpen || sheet.opener) {
+          if (sheet.opener && (closedByKey || ctx.isFocusByKey())) ctx.setFocus(sheet.opener.id, true);
+          sheet.opener = null;
+        }
+        sheet.wasOpen = false;
+      }
+      return out;
     });
   }
 
