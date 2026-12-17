@@ -3,7 +3,7 @@
 // tooltips, a tab bar whose selection flows like a drop, a clear circle and two drops that fuse.
 // The Photo backdrop is a picture the library draws itself, under the glass.
 import {
-  Alert, Button, ButtonGroup, Checkbox, Color, ColorPicker, Context, ContextMenu, Corner, Glass, glassShape, ICONS, listen, Material, NavList, newKey, Picture, Popup, RadioGroup, Rect, rect,
+  Alert, Button, ButtonGroup, Checkbox, Collapsing, Color, ColorPicker, Context, ContextMenu, Corner, Glass, glassShape, ICONS, listen, Material, NavList, newKey, Picture, Popup, RadioGroup, Rect, rect,
   Renderer, runFrames, ScrollArea, Segmented, Select, Sheet, Slider, SpringRect, Stepper, Surface, Switch, TabBar, TextArea, TextField, Theme, Toast, Tuning, Ui, Vec2, vec2,
   type Icon,
 } from '../src/index.ts';
@@ -222,6 +222,8 @@ const noteLines = new Stepper(6, { min: 3, max: 12, text: n => `Up to ${n} lines
 const note = new TextArea('', { placeholder: 'Write a note. Long lines wrap as you type.', maxLines: 6 });
 const iconSearch = new TextField('', { icon: 'Search', placeholder: `Search ${iconNames.length} icons`, clearButton: true });
 
+const moreOptions = new Collapsing('More options');
+
 function panelContent(ui: Ui) {
   heading(ui, 'Glass tint', `${Math.round(tint.value * 100)}%`);
   ui.name('Glass tint').slider(tint);
@@ -240,17 +242,19 @@ function panelContent(ui: Ui) {
   ui.strong('Panel');
   ui.name('Panel').segmented(panelKind);
   ui.space(8);
-  ui.strong('Corners');
-  if (ui.name('Corners').select(panelCorners)) {
-    const r = PANEL_CORNERS[panelCorners.selected]!;
-    for (const panel of panels) panel.scroll.corner = r;
-  }
-  ui.space(8);
-  ui.checkbox(cycle);
-  ui.name('Time to the next backdrop').progress(cycle.on ? cycled / CYCLE : 0);
-  ui.space(8);
-  ui.strong('Tab bar');
-  ui.name('Tab bar').radios(tabPlace);
+  ui.collapsing(moreOptions, more => {
+    more.strong('Corners');
+    if (more.name('Corners').select(panelCorners)) {
+      const r = PANEL_CORNERS[panelCorners.selected]!;
+      for (const panel of panels) panel.scroll.corner = r;
+    }
+    more.space(8);
+    more.checkbox(cycle);
+    more.name('Time to the next backdrop').progress(cycle.on ? cycled / CYCLE : 0);
+    more.space(8);
+    more.strong('Tab bar');
+    more.name('Tab bar').radios(tabPlace);
+  });
   ui.space(8);
   if (ui.link('Abir Walker on GitHub')) open('https://github.com/abirwalker', '_blank', 'noopener');
   if (ui.link('rust-glass on GitHub')) open('https://github.com/MasterKPG/rust-glass', '_blank', 'noopener');
