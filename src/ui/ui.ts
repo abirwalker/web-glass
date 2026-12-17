@@ -16,6 +16,8 @@ import { Surface } from '../theme.ts';
 import type { TextStyle } from '../gpu/text.ts';
 import type { Icon } from '../icon.ts';
 import type { ImageFit, Picture } from '../picture.ts';
+import type { ColorPicker } from '../widgets/color-picker.ts';
+import { applyPress } from '../widgets/press.ts';
 import type { Alert } from '../widgets/alert.ts';
 import { Button, buttonContent } from '../widgets/button.ts';
 import type { ButtonGroup } from '../widgets/button-group.ts';
@@ -854,6 +856,102 @@ export class Ui {
     }
     this.focusRing(id, buttons, Corner.CAPSULE);
     return before !== value;
+  }
+
+  /** Opens a color well and returns true when its RGB value changes. */
+  colorPicker(picker: ColorPicker): boolean {
+    const ctx = this.ctx;
+    ctx.claim(picker, 'ColorPicker');
+    const id = this.nextId();
+    const rect = this.allocate(vec2(46, 30));
+    const r = this.interact(id, rect, 'click');
+    ctx.focusable(id, rect);
+    const before = picker.hex;
+    const popup = picker.popup;
+    if (r.clicked) {
+      popup.toggle();
+      if (popup.open && ctx.isFocusByKey()) ctx.setFocus(id + '/saturation', true);
+    }
+    if (r.pressed) picker.press.down(ctx.pressOrigin());
+    if (r.pointer) picker.press.move(r.pointer, r.hovered);
+    if (!r.held && picker.press.isHeld()) picker.press.up();
+    const gel = picker.press.frame(rect, ctx.theme, ctx.dt);
+    if (gel.moving) ctx.requestRepaint();
+    const name = this.pendingName ?? 'Color';
+    this.pendingName = null;
+    const well = Glass.of(gel.rect, Corner.CAPSULE, { ...ctx.theme.regular, tint: picker.color.alpha(0.95), tintFollow: 0.4 });
+    applyPress(gel, well);
+    ctx.paint.addGlass(well);
+    this.focusRing(id, gel.rect, Corner.CAPSULE);
+    const hadFocus = ctx.focused()?.startsWith(id + '/') ?? false;
+    const leftChannels = picker.channelFocused && !hadFocus && !r.clicked;
+    this.drawPopup(popup, gel.rect, ui => {
+      ui.spacing = 10;
+      ui.space(8);
+      const width = Math.max(1, ui.availableWidth() - 16);
+      const pad = ui.allocate(vec2(width + 16, 140)).shrink2(vec2(8, 0));
+      const bar = ui.allocate(vec2(width + 16, 22)).shrink2(vec2(8, 0));
+      const sv = ui.interact(id + '/pad', pad, 'drag');
+      const hue = ui.interact(id + '/hue', bar, 'drag');
+      if (leftChannels && !sv.pressed && !hue.pressed && !ctx.isPointerDown()) popup.open = false;
+      const clamp = (x: number) => Math.max(0, Math.min(1, x));
+      if ((sv.held || sv.released) && sv.pointer) {
+        picker.saturation = clamp((sv.pointer.x - pad.min.x) / width);
+        picker.brightness = 1 - clamp((sv.pointer.y - pad.min.y) / pad.height());
+      }
+      if ((hue.held || hue.released) && hue.pointer) {
+        picker.hue = clamp((hue.pointer.x - bar.min.x - 8) / Math.max(1, width - 16));
+      }
+      const channel = (key: 'saturation' | 'brightness' | 'hue', label: string, box: Rect, max: number) => {
+        const part = id + '/' + key;
+        ctx.focusable(part, box);
+        let value = ctx.takeAccessValue(part);
+        if (ctx.focused() === part) {
+          const n = Math.round(picker[key] * max);
+          if (ctx.takeKey('ArrowRight') || ctx.takeKey('ArrowUp')) value = n + 1;
+          if (ctx.takeKey('ArrowLeft') || ctx.takeKey('ArrowDown')) value = n - 1;
+        }
+        if (value !== null) picker[key] = clamp(value / max);
+        const n = Math.round(picker[key] * max);
+        ctx.describe(part, box, { role: 'slider', label, min: 0, max, step: 1, value: n, valueText: n + (key === 'hue' ? '°' : '%') });
+      };
+      channel('saturation', 'Saturation', pad, 100);
+      channel('brightness', 'Brightness', pad, 100);
+      channel('hue', 'Hue', bar, 360);
+
+      const p = ctx.paint;
+      const right = vec2(1, 0);
+      p.fill(pad, 14, Color.fromHsv(picker.hue, 1, 1));
+      p.gradient(pad, 14, Color.WHITE, Color.white(0), right);
+      p.gradient(pad, 14, Color.black(0), Color.BLACK, vec2(0, 1));
+      const dot = pad.min.add(vec2(picker.saturation * width, (1 - picker.brightness) * pad.height()));
+      const size = 20 + 14 * ctx.animate(sv.id, sv.held ? 1 : 0, Tuning.PRESS);
+      const lens = Rect.fromCenterSize(dot, vec2(size, size));
+      p.stroke(lens, Corner.CAPSULE, 2, Color.white(0.95));
+      p.addGlass(Glass.of(lens, Corner.CAPSULE, ctx.theme.lens));
+      const track = bar.shrink2(vec2(0, 6));
+      p.withMask(p.addMask(track, Corner.CAPSULE, false), () => {
+        for (let i = 0; i < 6; i++) {
+          const strip = Rect.fromMinSize(track.min.add(vec2(i * width / 6, 0)), vec2(width / 6 + 0.5, track.height()));
+          p.gradient(strip, 0, Color.fromHsv(i / 6, 0.95, 1), Color.fromHsv((i + 1) / 6, 0.95, 1), right);
+        }
+      });
+      const lift = 8 * ctx.animate(hue.id, hue.held ? 1 : 0, Tuning.PRESS);
+      const center = vec2(bar.min.x + 8 + picker.hue * (width - 16), bar.center().y);
+      p.addGlass(Glass.of(Rect.fromCenterSize(center, vec2(26 + lift, 20 + lift)), Corner.CAPSULE, ctx.theme.lens));
+      ui.focusRing(id + '/saturation', pad, 14);
+      ui.focusRing(id + '/brightness', pad, 14);
+      ui.focusRing(hue.id, bar, Corner.CAPSULE);
+      const key = ctx.focused();
+      const detail = key === id + '/saturation' ? 'Saturation' : key === id + '/brightness' ? 'Brightness' : key === hue.id ? 'Hue' : '';
+      ui.secondary(detail ? picker.hex + '   ' + detail : picker.hex);
+    });
+    picker.channelFocused = popup.open && hadFocus;
+    if (hadFocus && !popup.open && ctx.isFocusByKey()) ctx.setFocus(id, true);
+    ctx.describe(id, rect, { role: 'button', label: name + ' ' + picker.hex, expanded: popup.open });
+    const changed = picker.hex !== before;
+    if (changed) ctx.requestRepaint();
+    return changed;
   }
 
   /** Adds `toggle` and returns `true` when it flipped. */
