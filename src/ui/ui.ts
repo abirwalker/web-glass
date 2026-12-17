@@ -345,7 +345,7 @@ export class Ui {
 
     const drawn = this.scrollBar(area, view, f0.offset);
     if (drawn && f0.bar > 0.004) {
-      const wide = grab && (grab.hovered || grab.held) ? 3 : 0;
+      const wide = 3 * f0.wide;
       const r = new Rect(vec2(view.max.x - BAR_INSET - BAR_WIDTH - wide, drawn.top), vec2(view.max.x - BAR_INSET, drawn.top + drawn.length));
       p.fill(r, Corner.CAPSULE, Color.black(0.38).lerp(Color.white(0.45), this.surface.darkness()).fade(f0.bar));
     }

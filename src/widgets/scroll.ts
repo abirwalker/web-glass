@@ -7,7 +7,7 @@
  * events too, with their own glide, so wheel input is only smoothed here; a finger or pen drag
  * gets the glide from this class.
  */
-import { Spring, tuning } from '../animation.ts';
+import { Spring, Tuning, tuning } from '../animation.ts';
 import { rubberBand } from './thumb.ts';
 
 /** How the content moves in one frame. */
@@ -18,6 +18,8 @@ export interface ScrollFrame {
   readonly max: number;
   /** The scroll bar's opacity, from 0 to 1. */
   readonly bar: number;
+  /** How far the bar has widened under the pointer, from 0 to 1. */
+  readonly wide: number;
   /** `true` while anything moves, so another frame should follow. */
   readonly moving: boolean;
 }
@@ -72,6 +74,7 @@ export class ScrollArea {
   private grabY = 0;
   private samples: { t: number; y: number }[] = [];
   private readonly barSpring = new Spring(0);
+  private readonly wideSpring = new Spring(0);
   private lastMove = -Infinity;
 
   constructor(options: { height?: number; fade?: number; padding?: { x: number; y: number }; corner?: number } = {}) {
@@ -190,7 +193,8 @@ export class ScrollArea {
     }
     const shown = barEngaged || now - this.lastMove < BAR_REST;
     if (this.barSpring.step(shown ? 1 : 0, tuning(0.3, 1), dt)) moving = true;
-    return { offset: this.spring.value, max, bar: this.barSpring.value, moving: moving || this.dragging };
+    if (this.wideSpring.step(barEngaged ? 1 : 0, Tuning.SNAP, dt)) moving = true;
+    return { offset: this.spring.value, max, bar: this.barSpring.value, wide: this.wideSpring.value, moving: moving || this.dragging };
   }
 
   /** The offset shown for `target`: past the ends only part of the pull shows, as on iOS. */

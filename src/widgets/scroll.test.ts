@@ -89,3 +89,13 @@ test('the bar starts below a rounded corner, clear of its curve', () => {
   assert.ok(ends > r - Math.sqrt(r * r - x * x) + 4, `${ends}`);
   assert.ok(ends < r, 'but not past the corner');
 });
+
+test('the bar widens under the pointer over a few frames, not at once', () => {
+  const a = area();
+  const first = a.frame(DT, 0.1, false, true).wide;
+  assert.ok(first > 0 && first < 0.3, `${first}`);
+  let t = 0.1;
+  let f = a.frame(DT, t, false, true);
+  for (let i = 0; i < 60; i++) f = a.frame(DT, (t += DT), false, true);
+  assert.ok(f.wide > 0.99);
+});
