@@ -138,6 +138,7 @@ export class Context {
   private scrollTarget: string | null = null;
   private revealing = false;
   private revealRect: Rect | null = null;
+  private revealed = 0;
   private repaintAt = Infinity;
   private tip = { id: '', since: 0, frame: 0 };
   private editing: { id: string; seen: boolean } | null = null;
@@ -399,11 +400,18 @@ export class Context {
     };
   }
 
+  /** A mark to pass to {@link Context.takeReveal} after laying out the content of a scroll area. */
+  revealMark(): number {
+    return this.revealed;
+  }
+
   /**
    * The rectangle of the control that keyboard focus just moved to, for the scroll area around it
-   * to bring into view. The innermost area takes it.
+   * to bring into view, if that control was added after `mark`: inside the area, not before it.
+   * The innermost area takes it.
    */
-  takeReveal(): Rect | null {
+  takeReveal(mark: number): Rect | null {
+    if (this.revealed === mark) return null;
     const r = this.revealRect;
     this.revealRect = null;
     return r;
@@ -444,7 +452,10 @@ export class Context {
     this.focusList.push(id);
     if (this.focus !== id) return;
     this.focusSeen = true;
-    if (this.revealing && rect) this.revealRect = rect;
+    if (this.revealing && rect) {
+      this.revealRect = rect;
+      this.revealed++;
+    }
   }
   /** Whether `id` has focus from the keyboard, so it should show a focus ring. */
   showsFocus(id: string): boolean {

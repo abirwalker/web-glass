@@ -672,13 +672,14 @@ export class Ui {
     const ui = new Ui(ctx, body, id, this.surface);
     ui.spacing = this.spacing;
     ui.clip = this.clip.intersect(view);
+    const mark = ctx.revealMark();
     const out = f(ui);
     p.clip = oldClip;
     p.mask = oldMask;
 
-    const reveal = ctx.takeReveal();
+    const reveal = ctx.takeReveal(mark);
     const top = view.min.y - shown;
-    if (reveal && reveal.intersects(body)) area.reveal(reveal.min.y - top, reveal.max.y - top, 12, now);
+    if (reveal) area.reveal(reveal.min.y - top, reveal.max.y - top, 12, now);
     if (area.measure(view.height(), ui.used().max.y - top + pad.y)) ctx.requestRepaint();
 
     const drawn = this.scrollBar(area, view, f0.offset);

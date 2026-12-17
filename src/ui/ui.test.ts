@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { rect, vec2 } from '../geometry.ts';
 import { Slider } from '../widgets/slider.ts';
+import { ScrollArea } from '../widgets/scroll.ts';
 import { Switch } from '../widgets/switch.ts';
 import { Context } from './context.ts';
 import { Ui } from './ui.ts';
@@ -58,4 +59,25 @@ test('a switch flips with Space once Tab focuses it', () => {
   ctx.keyDown(' ');
   assert.equal(frame(ctx, ui => ui.switch(sw)), true);
   assert.equal(sw.on, true);
+});
+
+test('Tab scrolls a control inside a scroll area into view, but not one outside it', () => {
+  const ctx = new Context();
+  const area = new ScrollArea({ height: 200 });
+  const outside = new Switch(false);
+  const inside = Array.from({ length: 20 }, () => new Switch(false));
+  const draw = () => frame(ctx, ui => {
+    ui.switch(outside);
+    ui.scroll(area, content => inside.forEach(s => content.switch(s)));
+  });
+  for (let i = 0; i < 3; i++) draw();
+  area.jump(150, clock);
+  for (let i = 0; i < 60; i++) draw();
+  // The switch above the area overlaps its content sideways.
+  ctx.keyDown('Tab');
+  for (let i = 0; i < 60; i++) draw();
+  assert.ok(Math.abs(area.offset - 150) < 0.5, `stays at ${area.offset}`);
+  ctx.keyDown('Tab');
+  for (let i = 0; i < 60; i++) draw();
+  assert.ok(area.offset < 1, `scrolls to the first switch, at ${area.offset}`);
 });
