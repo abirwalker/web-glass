@@ -51,10 +51,11 @@ test('a press selects the row under the pointer', () => {
   // Rows are 38 tall on a 40 pitch from the top: the third spans y 80..118.
   ctx.pointerDown(vec2(150, 99));
   const onDown = draw();
+  assert.equal(list.selected, 2, 'selection moves on the press, not the release');
+  assert.equal(onDown, true, 'navList reported the change on the press');
   ctx.pointerUp(vec2(150, 99));
   const onUp = draw();
-  assert.equal(list.selected, 2);
-  assert.ok(onDown || onUp, 'navList reported the change');
+  assert.equal(onUp, false, 'the release alone reports nothing new');
   assert.equal(draw(), false, 'a later frame reports nothing new');
 });
 
