@@ -10,7 +10,7 @@
 import { backdropSurface, newKey } from '../adapt.ts';
 import { tuning, Tuning } from '../animation.ts';
 import { Color } from '../color.ts';
-import { Rect, smoothstep, Vec2, vec2 } from '../geometry.ts';
+import { lerp, Rect, smoothstep, Vec2, vec2 } from '../geometry.ts';
 import { Corner, Glass, Material } from '../material.ts';
 import { Surface } from '../theme.ts';
 import type { TextStyle } from '../gpu/text.ts';
@@ -20,6 +20,7 @@ import type { ColorPicker } from '../widgets/color-picker.ts';
 import { applyPress } from '../widgets/press.ts';
 import type { NavList } from '../widgets/list.ts';
 import type { Collapsing } from '../widgets/collapsing.ts';
+import { WINDOW_BAR, type FloatingWindow } from '../widgets/window.ts';
 import type { Alert } from '../widgets/alert.ts';
 import { Button, buttonContent } from '../widgets/button.ts';
 import type { ButtonGroup } from '../widgets/button-group.ts';
@@ -1026,6 +1027,84 @@ export class Ui {
     }
     if (moving) ctx.requestRepaint();
     return r.clicked;
+  }
+
+  /**
+   * Shows `win` floating over the content, on a layer of its own that comes to the front when it
+   * opens or is pressed, with `f` drawing what is inside. Returns what `f` returned, or `undefined` while
+   * the window is closed or folded.
+   */
+  window<R>(win: FloatingWindow, f: (ui: Ui) => R): R | undefined {
+    const ctx = this.ctx;
+    ctx.claim(win, 'FloatingWindow');
+    const id = this.nextId();
+    // A hidden window takes no layer, so the context brings it to the front when it shows again.
+    if (!win.open && win.frame(ctx.theme, 0, false).presence < 0.005) return undefined;
+    const p = ctx.paint;
+    const layer = ctx.layer(id, 'window');
+    return ctx.withLayer(layer, () => {
+      const shownHeight = (fold: number) => lerp(Math.max(win.height, WINDOW_BAR), WINDOW_BAR, fold);
+      const draw = (): R | undefined => {
+        // From last frame's place, so a press lands on the bar that was drawn.
+        const bar = Rect.fromMinSize(win.at, vec2(win.width, WINDOW_BAR));
+        if (win.open) ctx.interact(`${id}/block`, Rect.fromMinSize(win.at, vec2(win.width, shownHeight(win.folded ? 1 : 0))), 'click');
+        const drag = ctx.interact(`${id}/bar`, bar, 'drag');
+        if (drag.pressed) {
+          win.grab = ctx.pressOrigin().sub(win.at);
+          if (ctx.pressCount() === 2) win.folded = !win.folded;
+        }
+        if (drag.held && drag.pointer) win.at = drag.pointer.sub(win.grab);
+        // The bar always stays reachable, so a window dragged to an edge can be dragged back.
+        win.at = Rect.fromMinSize(win.at, vec2(win.width, WINDOW_BAR)).clampInside(ctx.screen).min;
+        const fr = win.frame(ctx.theme, ctx.dt, drag.held);
+        if (fr.moving) ctx.requestRepaint();
+        const h = shownHeight(fr.fold);
+        const r = Rect.fromMinSize(win.at, vec2(win.width, h)).snap(ctx.pixelsPerPoint);
+        const k = fr.presence;
+        const scale = lerp(0.82, 1, k);
+        const body = Math.abs(k - 1) < 0.001 ? r : r.scaleFromCenter(scale, scale);
+        const thick = ctx.theme.thick;
+        // Lifting a window only deepens its shadow; everything in it moves as one.
+        const material = { ...thick, shadow: thick.shadow * (1 + 0.35 * fr.lift), shadowY: thick.shadowY * (1 + 0.3 * fr.lift) };
+        const glass = Glass.of(body, Corner.radius(26), material).withPresence(Math.min(Math.max(k, 0), 1));
+        const surface = backdropSurface(ctx.adapter.prepare(win.key, glass, false));
+        p.addGlass(glass);
+        if (win.open) ctx.describe(`${id}/dialog`, r, { role: 'dialog', label: win.title });
+        const [oldClip, oldOpacity] = [p.clip, p.opacity];
+        const show = smoothstep(0.3, 0.9, k);
+        p.clip = Rect.EVERYTHING;
+        p.opacity = oldOpacity * show;
+        if (p.glyphs) {
+          const title = p.glyphs.layout(win.title, { size: 14, weight: 600 });
+          p.textCentered(Rect.fromMinSize(r.min, vec2(win.width, WINDOW_BAR)), title, surface.textColor());
+        }
+        const spot = (x: number, button: Button, part: string) =>
+          new Ui(ctx, Rect.fromCenterSize(vec2(x, r.min.y + WINDOW_BAR / 2), button.measure(ctx.theme, () => 0)), `${id}/${part}`, surface);
+        win.foldButton.icon = win.folded ? 'ChevronDown' : 'ChevronUp';
+        if (spot(r.max.x - 24, win.foldButton, 'fold').name(win.folded ? 'Expand' : 'Collapse').button(win.foldButton)) win.folded = !win.folded;
+        if (win.closable && spot(r.min.x + 24, win.closeButton, 'close').name('Close').button(win.closeButton)) win.open = false;
+        let out: R | undefined;
+        if (fr.fold < 0.995) {
+          const inner = new Ui(ctx, new Rect(vec2(r.min.x + 18, r.min.y + WINDOW_BAR), vec2(r.max.x - 18, 1e5)), `${id}/body`, surface);
+          const clip = new Rect(body.min, vec2(body.max.x, r.min.y + h));
+          inner.clip = clip;
+          p.clip = clip;
+          p.opacity = oldOpacity * show * Math.min(Math.max(1 - fr.fold, 0), 1);
+          out = f(inner);
+          const used = inner.used().size().y + WINDOW_BAR + 18;
+          if (Math.abs(used - win.height) > 0.5) {
+            win.height = used;
+            ctx.requestRepaint();
+          }
+        }
+        [p.clip, p.opacity] = [oldClip, oldOpacity];
+        return fr.fold < 0.5 ? out : undefined;
+      };
+      // A closing window still draws as it shrinks away, but takes no input.
+      if (win.open) return draw();
+      ctx.withInert(draw);
+      return undefined;
+    });
   }
 
   /** Groups a heading and its content on a single surface. */
