@@ -8,7 +8,7 @@
  * a row that changes size settles one frame later.
  */
 import { backdropSurface, newKey } from '../adapt.ts';
-import { Tuning } from '../animation.ts';
+import { tuning, Tuning } from '../animation.ts';
 import { Color } from '../color.ts';
 import { Rect, smoothstep, vec2, type Vec2 } from '../geometry.ts';
 import { Corner, Glass, Material } from '../material.ts';
@@ -16,6 +16,8 @@ import { Surface } from '../theme.ts';
 import type { TextStyle } from '../gpu/text.ts';
 import type { Icon } from '../icon.ts';
 import { Button, buttonContent } from '../widgets/button.ts';
+import type { ButtonGroup } from '../widgets/button-group.ts';
+import { CHECK_BOX, CHECK_GAP, CHECK_ROW, type CheckFrame, type Checkbox, type RadioGroup } from '../widgets/checkbox.ts';
 import { popupPresence, type Popup } from '../widgets/popup.ts';
 import { BAR_INSET, BAR_REST, BAR_WIDTH, barEnds, type ScrollArea } from '../widgets/scroll.ts';
 import type { Segmented } from '../widgets/segmented.ts';
@@ -266,6 +268,145 @@ export class Ui {
     this.focusRing(id, f.rect, f.corner);
     if (f.moving) this.ctx.requestRepaint();
     return { clicked: r.clicked, rect: f.rect };
+  }
+
+  /** Adds `box` with its label and returns `true` when it flipped. */
+  checkbox(box: Checkbox): boolean {
+    const before = box.on;
+    this.checkRow(box.label, (r, rect) => {
+      if (r.pointer) box.pointer(r.pointer, r.hovered);
+      if (r.pressed && r.pointer) box.press(r.pointer);
+      if (r.released && r.pointer) box.release(r.pointer, r.hovered);
+      if (r.clicked) box.toggle();
+      return box.frame(rect, this.ctx.theme, this.surface, this.ctx.dt, this.ctx.adapter);
+    });
+    return box.on !== before;
+  }
+
+  /** Adds the buttons of `group` in a column and returns `true` when the choice changed. */
+  radios(group: RadioGroup): boolean {
+    const before = group.selected;
+    this.vertical(this.availableWidth(), col => {
+      col.spacing = 4;
+      group.labels.forEach((label, i) => {
+        col.checkRow(label, (r, rect) => {
+          if (r.pointer) group.pointer(i, r.pointer, r.hovered);
+          if (r.pressed && r.pointer) group.press(i, r.pointer);
+          if (r.released && r.pointer) group.release(i, r.pointer, r.hovered);
+          if (r.clicked) group.selected = i;
+          return group.frame(i, rect, this.ctx.theme, col.surface, this.ctx.dt, this.ctx.adapter);
+        });
+      });
+    });
+    return group.selected !== before;
+  }
+
+  // A box and its label in a row, clickable as a whole; `step` routes input and steps the box.
+  private checkRow(label: string, step: (r: Response, rect: Rect) => CheckFrame) {
+    const ctx = this.ctx;
+    const glyphs = ctx.paint.glyphs;
+    const l = glyphs?.layout(label, { size: ctx.theme.bodySize }) ?? null;
+    const rect = this.allocate(vec2(CHECK_BOX + CHECK_GAP + (l?.width ?? 0), CHECK_ROW));
+    const id = this.nextId();
+    const r = this.interact(id, rect, 'click');
+    ctx.focusable(id, rect);
+    const f = step(r, rect);
+    const p = ctx.paint;
+    if (f.fill) p.fill(f.box, f.corner, f.fill);
+    if (f.glass) p.addGlass(f.glass);
+    for (const [a, b] of f.tick) p.line(a, b, 2.3, Color.WHITE);
+    if (f.dot && f.dotAlpha > 0.004) p.fill(f.dot, Corner.CAPSULE, Color.white(f.dotAlpha));
+    if (l) p.text(vec2(rect.min.x + CHECK_BOX + CHECK_GAP, rect.center().y - l.height * 0.5), l, this.surface.textColor());
+    this.focusRing(id, f.box, f.corner);
+    if (f.moving) ctx.requestRepaint();
+  }
+
+  /**
+   * Adds `group` and returns the index of the button clicked this frame, or `null`. Each button
+   * shows its label as a tooltip.
+   */
+  buttonGroup(group: ButtonGroup): number | null {
+    const ctx = this.ctx;
+    const theme = ctx.theme;
+    const h = theme.controlHeight + 4;
+    const cell = h + 4;
+    const rect = this.allocate(vec2(cell * group.items.length, h));
+    const id = this.nextId();
+    let clicked: number | null = null;
+    let bar = rect;
+    let press = 0;
+    let glow: { position: Vec2; strength: number } | null = null;
+    let moving = false;
+    const cells = group.items.map((item, i) => {
+      const r = Rect.fromMinSize(vec2(rect.min.x + cell * i, rect.min.y), vec2(cell, h));
+      const res = this.interact(`${id}/${i}`, r, 'click');
+      ctx.focusable(res.id, r);
+      const effect = group.presses[i]!;
+      if (res.pointer) effect.move(res.pointer, res.hovered);
+      if (res.pressed && res.pointer) effect.down(res.pointer);
+      if (res.released) effect.up();
+      if (res.clicked) clicked = i;
+      this.tooltip(item.label);
+      const g = effect.frame(r, theme, ctx.dt);
+      press = Math.max(press, g.amount);
+      // The whole bar swells around the pressed button.
+      if (Math.abs(g.amount) > 0.001) bar = bar.union(new Rect(vec2(g.rect.min.x, g.rect.min.y + 1), vec2(g.rect.max.x, g.rect.max.y - 1)));
+      if (g.glow && (!glow || g.glow.strength > glow.strength)) glow = g.glow;
+      moving ||= g.moving;
+      return { r, g, id: res.id };
+    });
+    const glass = Glass.of(bar, Corner.CAPSULE, theme.regular);
+    const surface = backdropSurface(ctx.adapter.prepare(group.key, glass, true));
+    glass.brightness = 0.02 * press;
+    glass.glowAt = glow;
+    const p = ctx.paint;
+    p.addGlass(glass);
+    cells.forEach(({ r, g, id: cellId }, i) => {
+      p.fill(r.shrink(4), Corner.CAPSULE, surface.fillColor().fade(g.hover * 0.8));
+      p.icon(g.rect.center(), 18 * g.scale, group.items[i]!.icon, surface.textColor());
+      this.focusRing(cellId, r.shrink(2), Corner.CAPSULE);
+    });
+    if (moving) ctx.requestRepaint();
+    return clicked;
+  }
+
+  /**
+   * Adds a bar filled to `value`, from 0 to 1: a flat capsule on a quiet track, as on iOS, not
+   * glass. It eases to a new value.
+   */
+  progress(value: number, options: { height?: number; tint?: Color; track?: Color } = {}): Rect {
+    const ctx = this.ctx;
+    const height = options.height ?? 6;
+    const rect = this.allocate(vec2(Math.min(Math.max(this.availableWidth(), 60), 460), height));
+    const v = ctx.animate(this.nextId(), Math.min(Math.max(value, 0), 1), tuning(0.5, 1));
+    const p = ctx.paint;
+    p.fill(rect, Corner.CAPSULE, options.track ?? this.surface.strongFillColor());
+    if (v > 0.0005) {
+      // Below the height of the bar the fill shrinks into a dot rather than squashing its round ends.
+      const w = rect.width() * v;
+      const h = Math.min(height, Math.max(w, height * 0.5));
+      p.fill(Rect.fromMinSize(vec2(rect.min.x, rect.center().y - h * 0.5), vec2(Math.max(w, h), h)), Corner.CAPSULE, options.tint ?? ctx.theme.accent);
+    }
+    return rect;
+  }
+
+  /** Text in the accent color that is underlined under the pointer. Returns `true` when it was clicked. */
+  link(label: string): boolean {
+    const ctx = this.ctx;
+    const glyphs = ctx.paint.glyphs;
+    const l = glyphs?.layout(label, { size: ctx.theme.bodySize, weight: 500 }) ?? null;
+    const rect = this.allocate(vec2(l?.width ?? 0, l?.height ?? ctx.theme.bodySize));
+    const id = this.nextId();
+    const r = this.interact(id, rect, 'click');
+    ctx.focusable(id, rect);
+    const under = ctx.animate(id, r.hovered ? 1 : 0, Tuning.SNAP);
+    const c = ctx.theme.accent;
+    const p = ctx.paint;
+    if (l) p.text(rect.min, l, c);
+    const y = rect.max.y - 1;
+    if (under > 0.004) p.line(vec2(rect.min.x, y), vec2(rect.min.x + rect.width() * under, y), 1.2, c.fade(under));
+    this.focusRing(id, rect.expand(2), Corner.radius(4));
+    return r.clicked;
   }
 
   /** Adds `slider` across the available width and returns `true` when its value changed. */
