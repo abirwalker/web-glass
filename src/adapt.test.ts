@@ -25,7 +25,7 @@ test('the first measurement is adopted at once', () => {
   assert.equal(a.backdrop(key, true).darkness, 1, 'no fade on the first measurement');
 });
 
-test('later changes fade, with hysteresis over mid tones', () => {
+test('the glass follows the brightness through the band, eased', () => {
   const a = new Adapter();
   const key = newKey();
   a.begin(theme, 1 / 60);
@@ -34,15 +34,15 @@ test('later changes fade, with hysteresis over mid tones', () => {
   frames(a, key, 2);
   a.apply([[key, 0.1, 0]]);
   a.begin(theme, 1 / 60);
-  const mid = a.backdrop(key, true).darkness;
-  assert.ok(mid > 0 && mid < 1, `${mid}`);
-  // A quarter of a second in it is still on its way, so a light passing by does not flash.
-  const quarter = frames(a, key, 14).darkness;
-  assert.ok(quarter > 0.2 && quarter < 0.8, `${quarter}`);
+  const start = a.backdrop(key, true).darkness;
+  assert.ok(start > 0 && start < 0.1, `it starts gently: ${start}`);
+  // Even a sudden change is still on its way a tenth of a second in.
+  const tenth = frames(a, key, 5).darkness;
+  assert.ok(tenth > 0.2 && tenth < 0.8, `${tenth}`);
   assert.equal(frames(a, key, 90).darkness, 1);
-  // 0.4 is between the thresholds: it stays dark until the content is really bright.
-  a.apply([[key, 0.4, 0]]);
-  assert.equal(frames(a, key, 90).darkness, 1);
+  // Halfway through the band, halfway between light and dark glass.
+  a.apply([[key, 0.37, 0]]);
+  assert.ok(Math.abs(frames(a, key, 90).darkness - 0.5) < 0.01);
   a.apply([[key, 0.5, 0]]);
   assert.equal(frames(a, key, 90).darkness, 0);
 });

@@ -2,10 +2,15 @@
  * How glass adapts to what is behind it, ported from rust-glass's `Context::backdrop` and
  * `Context::apply_stats`. The renderer measures the brightness and contrast behind each glass
  * element that has a {@link Glass.statKey}. The results come back a frame or two later, and small
- * elements then switch between light glass with dark labels and dark glass with light labels.
- * Busy content behind glass deepens its shadow.
+ * elements then go from light glass with dark labels to dark glass with light labels as the
+ * content behind them darkens. Busy content behind glass deepens its shadow.
+ *
+ * rust-glass flips between the two once the brightness crosses a threshold, with hysteresis.
+ * Here the glass follows the brightness through that band instead, so a light passing behind a
+ * button eases it in and out rather than switching it to white glass at once.
  */
 import { Spring, tuning } from './animation.ts';
+import { smoothstep } from './geometry.ts';
 import type { Glass } from './material.ts';
 import { Surface, type Theme } from './theme.ts';
 
@@ -29,7 +34,6 @@ interface Entry {
   mean: number;
   dev: number;
   known: boolean;
-  isDark: boolean;
   dark: Spring;
   boost: Spring;
   used: number;
@@ -77,21 +81,19 @@ export class Adapter {
     if (!theme) throw new Error('Adapter.begin was not called.');
     let e = this.entries.get(key);
     if (!e) {
-      e = { mean: theme.dark ? 0.1 : 0.9, dev: 0, known: false, isDark: theme.dark, dark: new Spring(), boost: new Spring(), used: 0 };
+      e = { mean: theme.dark ? 0.1 : 0.9, dev: 0, known: false, dark: new Spring(), boost: new Spring(), used: 0 };
       this.entries.set(key, e);
     }
     e.used = this.frame;
-    if (!adaptive || !theme.adaptive) e.isDark = theme.dark;
-    else if (e.known) {
-      // Hysteresis keeps the style stable over mid tones. Dark appearance only gives way to really
-      // bright content and the other way round.
+    let target = theme.dark ? 1 : 0;
+    if (adaptive && theme.adaptive && e.known) {
+      // rust-glass's thresholds, the edges of the band the glass goes through. The dark theme
+      // keeps dark glass over more of the range.
       const [toDark, toLight] = theme.dark ? [0.62, 0.78] : [0.3, 0.44];
-      if (e.isDark && e.mean > toLight) e.isDark = false;
-      else if (!e.isDark && e.mean < toDark) e.isDark = true;
+      target = 1 - smoothstep(toDark, toLight, e.mean);
     }
-    // Slower than rust-glass's 0.32: at that pace a light passing behind a button read as a
-    // sudden flash of white glass rather than the glass changing.
-    let moving = e.dark.step(e.isDark ? 1 : 0, tuning(0.7, 1), this.dt);
+    // The spring smooths the measurements, which arrive a frame or two late, into an ease.
+    let moving = e.dark.step(target, tuning(0.5, 1), this.dt);
     moving = e.boost.step(Math.min(e.dev * 4, 1), tuning(0.4, 1), this.dt) || moving;
     if (moving) this.animating = true;
     return { darkness: clamp01(e.dark.value), shadowBoost: clamp01(e.boost.value) };
