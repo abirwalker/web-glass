@@ -1034,6 +1034,7 @@ export class Ui {
    * keyboard. Returns what `f` returned, or `undefined` while closed.
    */
   sheet<R>(sheet: Sheet, f: (ui: Ui) => R): R | undefined {
+    this.ctx.claim(sheet, 'Sheet');
     const ctx = this.ctx;
     const id = this.nextId();
     const wasOpen = sheet.wasOpen;
@@ -1151,6 +1152,7 @@ export class Ui {
    * index, or `null` when nothing was chosen this frame.
    */
   alert(alert: Alert): number | null {
+    this.ctx.claim(alert, 'Alert');
     const ctx = this.ctx;
     const id = this.nextId();
     const wasOpen = alert.wasOpen;
@@ -1323,6 +1325,7 @@ export class Ui {
    * or `null`.
    */
   toast(toast: Toast): number | null {
+    this.ctx.claim(toast, 'Toast');
     const ctx = this.ctx;
     const id = this.nextId();
     const fr = toast.frame(ctx.screen, ctx.theme, ctx.now(), ctx.dt);
