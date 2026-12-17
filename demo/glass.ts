@@ -1,6 +1,6 @@
-// Glass on WebGPU over a moving 2D canvas backdrop: a glass panel to drag with sliders, a switch
-// and a segmented control on it whose thumbs lift into lenses, a row of glass buttons with a menu
-// and tooltips, a tab bar whose selection flows like a drop, a clear circle and two drops that fuse.
+// Glass on WebGPU over a moving 2D canvas backdrop: two glass panels to drag, one of controls
+// whose thumbs lift into lenses and one of text to type, a row of glass buttons with a menu and
+// tooltips, a tab bar whose selection flows like a drop, a clear circle and two drops that fuse.
 import { newKey } from '../src/adapt.ts';
 import { SpringRect, Tuning } from '../src/animation.ts';
 import { Rect, rect, vec2, Vec2 } from '../src/geometry.ts';
@@ -156,20 +156,31 @@ function drawBackdrop(t: number) {
   }
 }
 
-// The panel follows a drag on a spring, so it moves like rust-glass's windows.
-const PANEL_HOME = rect(80, 90, 340, 302);
+// A panel follows a drag on a spring, so it moves like rust-glass's windows. Each is a layer of
+// its own: a press brings it to the front, where it refracts the one behind.
 const PANEL_CORNER = 28;
-const panel = new SpringRect(PANEL_HOME);
-let panelTarget = PANEL_HOME;
-let grab = Vec2.ZERO;
-const panelKey = newKey();
+interface Panel {
+  readonly name: string;
+  readonly home: Rect;
+  readonly spring: SpringRect;
+  target: Rect;
+  grab: Vec2;
+  readonly key: number;
+  // Its content scrolls under its edges, fading out there.
+  readonly scroll: ScrollArea;
+  readonly content: (ui: Ui) => void;
+}
+function makePanel(name: string, home: Rect, content: (ui: Ui) => void): Panel {
+  const scroll = new ScrollArea({ fade: 18, padding: { x: 24, y: 20 }, corner: PANEL_CORNER });
+  return { name, home, spring: new SpringRect(home), target: home, grab: Vec2.ZERO, key: newKey(), scroll, content };
+}
 
 // One of each kind over the backdrop, each with a real action.
 // Its label names the backdrop; the width fits the longest, so the row does not shift.
 const sceneMenu = new Button('Glow', { icon: 'Photo', minWidth: 122 });
 const scenePopup = new Popup(220);
 const pause = new Button('Pause', { kind: 'prominent', icon: 'Pause' });
-const reset = new Button('Reset panel', { kind: 'clear', icon: 'Window' });
+const reset = new Button('Reset panels', { kind: 'clear', icon: 'Window' });
 
 // A name on the left and its value on the right, over a control.
 function heading(ui: Ui, name: string, value?: string) {
@@ -182,8 +193,6 @@ function heading(ui: Ui, name: string, value?: string) {
   });
 }
 
-// The panel's content scrolls under its edges, fading out there.
-const panelScroll = new ScrollArea({ fade: 18, padding: { x: 24, y: 20 }, corner: PANEL_CORNER });
 const iconNames = (Object.keys(ICONS) as Icon[]).map(icon => [icon, icon.replace(/(?<=[a-z])(?=[A-Z0-9])/g, ' ')] as const);
 const note = new TextArea('', { placeholder: 'Write a note. Long lines wrap, and the box grows to six lines.', maxLines: 6 });
 const iconSearch = new TextField('', { icon: 'Search', placeholder: `Search ${iconNames.length} icons`, clearButton: true });
@@ -212,7 +221,9 @@ function panelContent(ui: Ui) {
   ui.space(8);
   if (ui.link('Abir Walker on GitHub')) open('https://github.com/abirwalker', '_blank', 'noopener');
   if (ui.link('rust-glass on GitHub')) open('https://github.com/MasterKPG/rust-glass', '_blank', 'noopener');
-  ui.space(8);
+}
+
+function textContent(ui: Ui) {
   ui.strong('Note');
   ui.textArea(note);
   ui.space(8);
@@ -228,6 +239,26 @@ function panelContent(ui: Ui) {
       row.label(name);
     });
   }
+}
+
+const panels = [makePanel('controls', rect(80, 90, 340, 302), panelContent), makePanel('text', rect(456, 120, 300, 302), textContent)];
+
+// A panel lies over the content and refracts everything it is dragged over. It is registered
+// before its controls, so they take the pointer and it drags from any spot between them.
+function drawPanel(panel: Panel, dt: number) {
+  ctx.withLayer(ctx.layer(panel.name, 'window'), () => {
+    panel.spring.step(panel.target, Tuning.SMOOTH, Tuning.SMOOTH, dt);
+    const box = panel.spring.rect();
+    const drag = ctx.interact(panel.name, box, 'drag');
+    // From where the press began, which the pointer may have left within the same frame.
+    if (drag.pressed) panel.grab = ctx.pressOrigin().sub(panel.target.min);
+    if (drag.held && drag.pointer) panel.target = Rect.fromMinSize(drag.pointer.sub(panel.grab), panel.target.size());
+    // It keeps its light look, as its controls are drawn for light glass, but deepens its shadow over busy content.
+    const glass = Glass.of(box, PANEL_CORNER, PANELS[panelKind.selected]!);
+    ctx.adapter.prepare(panel.key, glass, false);
+    ctx.paint.addGlass(glass);
+    new Ui(ctx, box, panel.name, Surface.glass(0)).scroll(panel.scroll, panel.content);
+  });
 }
 
 const passInfo = document.querySelector<HTMLElement>('#passes')!;
@@ -263,8 +294,8 @@ function frame(now: number) {
     if (step !== null) scenes.value = (scenes.value + (step === 0 ? SCENES - 2 : 0)) % SCENES + 1;
     if (r.button(pause)) animate.toggle();
     r.tooltip(`${animate.on ? 'Pause' : 'Play'} the backdrop (M)`);
-    if (r.button(reset)) panelTarget = PANEL_HOME;
-    r.tooltip('Move the panel back to where it started');
+    if (r.button(reset)) for (const panel of panels) panel.target = panel.home;
+    r.tooltip('Move the panels back to where they started');
   }, 'center');
 
   paint.addGlass(Glass.of(Rect.fromCenterSize(vec2(width - 90, 90), vec2(72, 72)), Corner.CAPSULE, Material.CLEAR));
@@ -276,18 +307,7 @@ function frame(now: number) {
     glassShape(Rect.fromCenterSize(orbit, vec2(60, 60)), Corner.CAPSULE),
   ], Material.REGULAR).withFuse(28));
 
-  // Last, so the panel lies on top and refracts everything it is dragged over. It is registered
-  // before its controls, so they take the pointer and it drags from any spot between them.
-  panel.step(panelTarget, Tuning.SMOOTH, Tuning.SMOOTH, dt);
-  const box = panel.rect();
-  const drag = ctx.interact('panel', box, 'drag');
-  if (drag.pressed && drag.pointer) grab = drag.pointer.sub(panelTarget.min);
-  if (drag.held && drag.pointer) panelTarget = Rect.fromMinSize(drag.pointer.sub(grab), panelTarget.size());
-  // It keeps its light look, as its controls are drawn for light glass, but deepens its shadow over busy content.
-  const panelGlass = Glass.of(box, PANEL_CORNER, PANELS[panelKind.selected]!);
-  ctx.adapter.prepare(panelKey, panelGlass, false);
-  paint.addGlass(panelGlass);
-  new Ui(ctx, box, 'panel', Surface.glass(0)).scroll(panelScroll, panelContent);
+  for (const panel of panels) drawPanel(panel, dt);
   ctx.end();
   // A backdrop picked by hand starts the wait again.
   cycled = cycle.on && scenes.value === sceneBefore ? cycled + dt : 0;
