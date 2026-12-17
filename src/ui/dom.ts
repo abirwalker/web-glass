@@ -290,7 +290,7 @@ class AccessMirror implements AccessHost {
       || (n.role === 'progressbar' && n.label);
     setAttr(el, 'aria-label', named ? n.label || null : null);
     setAttr(el, 'aria-haspopup', combobox ? 'listbox' : null);
-    setAttr(el, 'aria-modal', dialog ? 'true' : null);
+    setAttr(el, 'aria-modal', dialog && n.modal !== false ? 'true' : null);
     setAttr(el, 'aria-live', n.role === 'status' ? 'polite' : null);
     setAttr(el, 'aria-atomic', n.role === 'status' ? 'true' : null);
     const checks = n.role === 'checkbox' || n.role === 'radio' || n.role === 'switch' || n.role === 'menuitemcheckbox';

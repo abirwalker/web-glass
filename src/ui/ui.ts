@@ -1069,7 +1069,7 @@ export class Ui {
         const glass = Glass.of(body, Corner.radius(26), material).withPresence(Math.min(Math.max(k, 0), 1));
         const surface = backdropSurface(ctx.adapter.prepare(win.key, glass, false));
         p.addGlass(glass);
-        if (win.open) ctx.describe(`${id}/dialog`, r, { role: 'dialog', label: win.title });
+        if (win.open) ctx.describe(`${id}/dialog`, r, { role: 'dialog', label: win.title, modal: false });
         const [oldClip, oldOpacity] = [p.clip, p.opacity];
         const show = smoothstep(0.3, 0.9, k);
         p.clip = Rect.EVERYTHING;
