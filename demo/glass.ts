@@ -199,22 +199,22 @@ const iconSearch = new TextField('', { icon: 'Search', placeholder: `Search ${ic
 
 function panelContent(ui: Ui) {
   heading(ui, 'Glass tint', `${Math.round(tint.value * 100)}%`);
-  ui.slider(tint);
+  ui.name('Glass tint').slider(tint);
   ui.space(8);
   heading(ui, 'Backdrop', `${scenes.value} of ${SCENES}`);
-  ui.slider(scenes);
+  ui.name('Backdrop').slider(scenes);
   ui.space(8);
   ui.horizontal(row => {
     row.strong('Animate backdrop');
     row.space(row.availableWidth() - Switch.size().x - row.spacing);
-    row.switch(animate);
+    row.name('Animate backdrop').switch(animate);
   });
   ui.space(8);
   ui.strong('Panel');
   ui.segmented(panelKind);
   ui.space(8);
   ui.checkbox(cycle);
-  ui.progress(cycle.on ? cycled / CYCLE : 0);
+  ui.name('Time to the next backdrop').progress(cycle.on ? cycled / CYCLE : 0);
   ui.space(8);
   ui.strong('Tab bar');
   ui.radios(tabPlace);
