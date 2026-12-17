@@ -107,8 +107,8 @@ export class Button {
   }
 
   /** The pointer moved to `p`, held or not, so the button can show hover. */
-  pointer(p: Vec2) {
-    this.effect.move(p, this.rect.contains(p));
+  pointer(p: Vec2, inside = this.rect.contains(p)) {
+    this.effect.move(p, inside);
   }
 
   /** The pointer went up at `p`. Returns `true` for a click: released over the button. */

@@ -217,7 +217,12 @@ class AccessMirror implements AccessHost {
     const id = n.id;
     const ctx = this.ctx;
     let el: HTMLElement;
-    if (n.role === 'slider') {
+    if (n.role === 'spinbutton') {
+      // Chrome replaces aria-valuetext on a native number input with its raw number.
+      el = document.createElement('input');
+      el.tabIndex = -1;
+      el.addEventListener('beforeinput', e => e.preventDefault());
+    } else if (n.role === 'slider') {
       const input = document.createElement('input');
       input.type = 'range';
       // Like every mirror element, reached through the canvas rather than the page's tab order.
@@ -246,12 +251,23 @@ class AccessMirror implements AccessHost {
   private fill(el: HTMLElement, n: AccessNode) {
     const r = n.rect;
     setStyle(el, { left: `${r.min.x}px`, top: `${r.min.y}px`, width: `${r.width()}px`, height: `${r.height()}px` });
-    if (el instanceof HTMLInputElement) {
+    if (el instanceof HTMLInputElement && n.role === 'spinbutton') {
+      const text = n.valueText ?? String(n.value);
+      if (el.value !== text) el.value = text;
+    } else if (el instanceof HTMLInputElement) {
       setAttr(el, 'min', String(n.min ?? 0));
       setAttr(el, 'max', String(n.max ?? 1));
       setAttr(el, 'step', n.step === undefined ? 'any' : String(n.step));
       if (el.value !== String(n.value)) el.value = String(n.value ?? 0);
       setAttr(el, 'aria-label', n.label || null);
+      setAttr(el, 'aria-valuetext', n.valueText ?? null);
+      return;
+    }
+    if (n.role === 'spinbutton') {
+      setAttr(el, 'aria-label', n.label || null);
+      setAttr(el, 'aria-valuemin', String(n.min));
+      setAttr(el, 'aria-valuemax', String(n.max));
+      setAttr(el, 'aria-valuenow', String(n.value));
       setAttr(el, 'aria-valuetext', n.valueText ?? null);
       return;
     }
@@ -340,8 +356,8 @@ export function listen(canvas: HTMLCanvasElement, ctx: Context): () => void {
   };
   // While the canvas or a mirror element has focus, Tab, Space and arrows are the controls', not the page's.
   const key = (e: KeyboardEvent) => {
-    // Home and End stay the page's; only a focused text area takes them, from its own element.
-    if (e.altKey || e.ctrlKey || e.metaKey || e.key === 'Home' || e.key === 'End') return;
+    if (e.altKey || e.ctrlKey || e.metaKey) return;
+    if ((e.key === 'Home' || e.key === 'End') && !(e.target instanceof HTMLElement && e.target.getAttribute('role') === 'spinbutton')) return;
     if (ctx.keyDown(e.key, e.shiftKey)) e.preventDefault();
     else if (e.key === 'Tab') skipCanvas(canvas);
   };

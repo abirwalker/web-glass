@@ -4,7 +4,7 @@
 // The Photo backdrop is a picture the library draws itself, under the glass.
 import {
   Alert, Button, ButtonGroup, Checkbox, Color, Context, Corner, Glass, glassShape, ICONS, listen, Material, newKey, Picture, Popup, RadioGroup, Rect, rect,
-  Renderer, runFrames, ScrollArea, Segmented, Select, Sheet, Slider, SpringRect, Surface, Switch, TabBar, TextArea, TextField, Theme, Toast, Tuning, Ui, Vec2, vec2,
+  Renderer, runFrames, ScrollArea, Segmented, Select, Sheet, Slider, SpringRect, Stepper, Surface, Switch, TabBar, TextArea, TextField, Theme, Toast, Tuning, Ui, Vec2, vec2,
   type Icon,
 } from '../src/index.ts';
 
@@ -214,7 +214,8 @@ function heading(ui: Ui, name: string, value?: string) {
 }
 
 const iconNames = (Object.keys(ICONS) as Icon[]).map(icon => [icon, icon.replace(/(?<=[a-z])(?=[A-Z0-9])/g, ' ')] as const);
-const note = new TextArea('', { placeholder: 'Write a note. Long lines wrap, and the box grows to six lines.', maxLines: 6 });
+const noteLines = new Stepper(6, { min: 3, max: 12, text: n => `Up to ${n} lines` });
+const note = new TextArea('', { placeholder: 'Write a note. Long lines wrap as you type.', maxLines: 6 });
 const iconSearch = new TextField('', { icon: 'Search', placeholder: `Search ${iconNames.length} icons`, clearButton: true });
 
 function panelContent(ui: Ui) {
@@ -259,6 +260,8 @@ function textContent(ui: Ui) {
   }, 'center');
   ui.space(8);
   ui.strong('Note');
+  ui.name('Note height').stepper(noteLines);
+  note.maxLines = noteLines.value;
   ui.textArea(note);
   ui.space(8);
   ui.textField(iconSearch);

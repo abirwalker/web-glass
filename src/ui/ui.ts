@@ -28,6 +28,7 @@ import type { Toast } from '../widgets/toast.ts';
 import { BAR_INSET, BAR_REST, BAR_WIDTH, barEnds, type ScrollArea, type ScrollFrame } from '../widgets/scroll.ts';
 import type { Segmented } from '../widgets/segmented.ts';
 import type { Select } from '../widgets/select.ts';
+import type { Stepper } from '../widgets/stepper.ts';
 import { Slider } from '../widgets/slider.ts';
 import { Switch } from '../widgets/switch.ts';
 import { drawTabBar, type TabBar } from '../widgets/tab-bar.ts';
@@ -300,7 +301,14 @@ export class Ui {
     if (r.pointer) button.pointer(r.pointer);
     if (r.pressed && r.pointer) button.press(r.pointer);
     if (r.released && r.pointer) button.release(r.pointer);
-    const f = button.frame(rect, this.ctx.theme, this.surface, this.ctx.dt, this.ctx.adapter);
+    const f = this.paintButton(button, rect, fade);
+    this.focusRing(id, f.rect, f.corner);
+    return { clicked: r.clicked, rect: f.rect };
+  }
+
+  private paintButton(button: Button, rect: Rect, fade: number, enabled = true) {
+    const glyphs = this.ctx.paint.glyphs;
+    const f = button.frame(rect, this.ctx.theme, this.surface, this.ctx.dt, this.ctx.adapter, enabled);
     const p = this.ctx.paint;
     for (const c of f.fills) p.fill(f.rect, f.corner, c.fade(fade));
     if (f.glass) p.addGlass(f.glass.withPresence(f.glass.presence * fade));
@@ -309,9 +317,8 @@ export class Ui {
     const at = buttonContent(f, label?.width ?? 0);
     if (f.icon) p.icon(at.iconCenter, f.iconSize * f.labelScale, f.icon, color);
     if (label) p.textCentered(Rect.fromCenterSize(at.labelCenter, vec2(label.width, label.height)), label, color, f.labelScale);
-    this.focusRing(id, f.rect, f.corner);
     if (f.moving) this.ctx.requestRepaint();
-    return { clicked: r.clicked, rect: f.rect };
+    return f;
   }
 
   /** Adds `box` with its label and returns `true` when it flipped. */
@@ -793,6 +800,60 @@ export class Ui {
     this.focusRing(id, f.thumb, Corner.CAPSULE);
     if (f.moving) this.ctx.requestRepaint();
     return slider.value !== before;
+  }
+
+  /** Returns true when the stepper's value changed this frame. */
+  stepper(stepper: Stepper): boolean {
+    const ctx = this.ctx;
+    ctx.claim(stepper, 'Stepper');
+    const id = this.nextId();
+    const h = ctx.theme.controlHeight;
+    const rect = this.allocate(vec2(this.availableWidth(), h));
+    const buttons = new Rect(vec2(Math.max(rect.min.x, rect.max.x - 2.5 * h), rect.min.y), rect.max);
+    const mid = buttons.center().x;
+    const r = this.interact(id, buttons, 'drag');
+    ctx.focusable(id, rect);
+    const before = stepper.value;
+    const set = ctx.takeAccessValue(id);
+    if (set !== null) stepper.value = set;
+    if (r.focused) {
+      if (ctx.takeKey('ArrowUp') || ctx.takeKey('ArrowRight')) stepper.nudge(1);
+      if (ctx.takeKey('ArrowDown') || ctx.takeKey('ArrowLeft')) stepper.nudge(-1);
+      if (ctx.takeKey('Home')) stepper.value = stepper.min;
+      if (ctx.takeKey('End')) stepper.value = stepper.max;
+    }
+    const direction = ctx.pressOrigin().x < mid ? -1 : 1;
+    const over = (r.pointer?.x ?? mid) < mid ? -1 : 1;
+    const holding = r.held && r.hovered && direction === over;
+    const delay = stepper.hold(direction, r.pressed, holding, ctx.now());
+    if (delay < Infinity) ctx.requestRepaintAfter(delay);
+    const { value, min, max, step } = stepper;
+    const valueText = stepper.text?.(value) ?? String(value);
+    this.describe(id, rect, { role: 'spinbutton', label: '', min, max, value, step, valueText });
+
+    const p = ctx.paint;
+    const ink = this.surface.textColor();
+    if (p.glyphs) {
+      const label = p.glyphs.layout(valueText, { size: ctx.theme.bodySize, weight: 500 });
+      const width = buttons.min.x - rect.min.x - 8;
+      if (width > 0) {
+        const box = Rect.fromMinSize(rect.min, vec2(Math.min(width, label.width), h));
+        p.textCentered(box, label, ink, Math.min(1, width / Math.max(1, label.width)));
+      }
+    }
+    for (const side of [-1, 1] as const) {
+      const button = side < 0 ? stepper.minus : stepper.plus;
+      const enabled = side < 0 ? value > min : value < max;
+      const box = Rect.fromCenterSize(vec2(mid + side * buttons.width() / 4, buttons.center().y), vec2(buttons.width() / 2 - 3, h));
+      const active = enabled && r.hovered && over === side && (!r.held || direction === side);
+      const pointer = r.pointer ?? box.center();
+      if (active && r.pressed) button.press(ctx.pressOrigin());
+      if (button.isHeld() && (!holding || !enabled)) button.release(pointer);
+      button.pointer(pointer, active);
+      this.paintButton(button, box, enabled ? 1 : 0.35, enabled);
+    }
+    this.focusRing(id, buttons, Corner.CAPSULE);
+    return before !== value;
   }
 
   /** Adds `toggle` and returns `true` when it flipped. */

@@ -29,6 +29,7 @@ export { ScrollArea } from './widgets/scroll.ts';
 export { Segmented, type MeasureLabel, type SegmentedOptions } from './widgets/segmented.ts';
 export { Select, type SelectOptions } from './widgets/select.ts';
 export { Sheet, type SheetFrame, type SheetOptions, type SheetPlacement } from './widgets/sheet.ts';
+export { Stepper, type StepperOptions } from './widgets/stepper.ts';
 export { Slider, type SliderOptions } from './widgets/slider.ts';
 export { Switch, type SwitchOptions } from './widgets/switch.ts';
 export { TabBar, type Tab } from './widgets/tab-bar.ts';
