@@ -17,6 +17,7 @@ import type { TextStyle } from '../gpu/text.ts';
 import type { Icon } from '../icon.ts';
 import { Button, buttonContent } from '../widgets/button.ts';
 import type { ButtonGroup } from '../widgets/button-group.ts';
+import { graphemeStops, type TextField } from '../widgets/text-field.ts';
 import { CHECK_BOX, CHECK_GAP, CHECK_ROW, type CheckFrame, type Checkbox, type RadioGroup } from '../widgets/checkbox.ts';
 import { popupPresence, type Popup } from '../widgets/popup.ts';
 import { BAR_INSET, BAR_REST, BAR_WIDTH, barEnds, type ScrollArea } from '../widgets/scroll.ts';
@@ -164,8 +165,8 @@ export class Ui {
   }
 
   /** Registers `rect` for input as the control `id`. */
-  interact(id: string, rect: Rect, sense: Sense): Response {
-    this.last = this.ctx.interact(id, rect, sense, this.clip);
+  interact(id: string, rect: Rect, sense: Sense, text = false): Response {
+    this.last = this.ctx.interact(id, rect, sense, this.clip, text);
     return this.last;
   }
 
@@ -407,6 +408,121 @@ export class Ui {
     if (under > 0.004) p.line(vec2(rect.min.x, y), vec2(rect.min.x + rect.width() * under, y), 1.2, c.fade(under));
     this.focusRing(id, rect.expand(2), Corner.radius(4));
     return r.clicked;
+  }
+
+  /**
+   * Adds `field`, a single line of editable text. Returns whether its text changed this frame,
+   * and whether Enter was pressed in it.
+   */
+  textField(field: TextField): { changed: boolean; submitted: boolean } {
+    const ctx = this.ctx;
+    const theme = ctx.theme;
+    const p = ctx.paint;
+    const glyphs = p.glyphs;
+    const rect = this.allocate(vec2(field.width ?? Math.min(Math.max(this.availableWidth(), 80), 420), theme.controlHeight));
+    const id = this.nextId();
+    const r = this.interact(id, rect, 'drag', true);
+    ctx.focusable(id, rect);
+    const now = ctx.now();
+    const before = { text: field.text, anchor: field.anchor, caret: field.caret };
+    if (r.pressed) ctx.setFocus(id);
+    let focused = r.focused || r.pressed;
+    const typed = focused ? ctx.takeTextInput(id) : null;
+    if (typed) {
+      field.text = typed.value;
+      field.anchor = typed.anchor;
+      field.caret = typed.caret;
+    }
+    // Also keeps the selection inside text that the app changed.
+    field.select(field.anchor, field.caret);
+
+    const showClear = field.clearButton && field.text.length > 0;
+    const inner = new Rect(vec2(rect.min.x + 14 + (field.icon ? 22 : 0), rect.min.y), vec2(rect.max.x - (showClear ? 34 : 14), rect.max.y));
+    const style = { size: theme.bodySize };
+    const stops = graphemeStops(field.text);
+    const shown = field.password ? '\u2022'.repeat(stops.length - 1) : field.text;
+    // A password shows one dot per character, so its offsets count characters.
+    const xOf = (i: number) => (glyphs ? glyphs.layout(shown.slice(0, field.password ? stops.indexOf(i) : i), style).width : 0);
+    const indexAt = (x: number) => {
+      let best = 0;
+      let distance = Infinity;
+      for (const stop of stops) {
+        const d = Math.abs(xOf(stop) - x);
+        if (d < distance) [best, distance] = [stop, d];
+      }
+      return best;
+    };
+    // Mapped with the scroll that was drawn, so a press lands where the text was seen. The anchor
+    // is where the press began, which the pointer may have left within the same frame.
+    const textX = inner.min.x - field.scroll;
+    if (r.pressed) field.anchor = indexAt(ctx.pressOrigin().x - textX);
+    if (r.pointer && (r.pressed || r.held)) field.caret = indexAt(r.pointer.x - textX);
+    let submitted = false;
+    if (focused) {
+      if (ctx.takeKey('Enter')) submitted = true;
+      if (ctx.takeKey('Escape')) {
+        ctx.setFocus(null);
+        focused = false;
+      }
+    }
+
+    const hover = ctx.animate(`${id}/hover`, r.hovered ? 1 : 0, Tuning.SNAP);
+    let surface = this.surface;
+    if (surface.isGlass) p.fill(rect, Corner.CAPSULE, surface.fillColor().fade(1 + 0.4 * hover));
+    else {
+      const g = Glass.of(rect, Corner.CAPSULE, { ...theme.regular, blur: Math.max(theme.regular.blur, 4) });
+      surface = backdropSurface(ctx.adapter.prepare(field.key, g, true));
+      p.addGlass(g);
+    }
+    if (field.icon) p.icon(vec2(rect.min.x + 22, rect.center().y), 16, field.icon, surface.secondaryColor());
+    if (showClear) {
+      const c = vec2(rect.max.x - 19, rect.center().y);
+      const box = Rect.fromCenterSize(c, vec2(20, 20));
+      if (this.interact(`${id}/clear`, box, 'click').clicked) {
+        field.text = '';
+        field.anchor = field.caret = 0;
+        ctx.setFocus(id);
+        focused = true;
+      }
+      p.fill(box.shrink(1.5), Corner.CAPSULE, surface.tertiaryColor());
+      p.icon(c, 12, 'Close', surface.darkness() > 0.5 ? Color.BLACK : Color.WHITE);
+    }
+
+    const [start, end] = field.selection();
+    const caretX = xOf(field.caret);
+    const view = inner.width();
+    // Keeps the caret in view, and no empty room after the end of a long text.
+    if (caretX - field.scroll > view - 2) field.scroll = caretX - view + 2;
+    if (caretX < field.scroll) field.scroll = caretX;
+    field.scroll = Math.min(Math.max(field.scroll, 0), Math.max(xOf(field.text.length) - view + 2, 0));
+    if (field.text !== before.text || field.caret !== before.caret || field.anchor !== before.anchor) field.blink = now;
+
+    const f = ctx.animate(`${id}/focus`, focused ? 1 : 0, Tuning.SMOOTH);
+    const lineHeight = glyphs?.layout('Hg', style).height ?? theme.bodySize;
+    const origin = vec2(inner.min.x - field.scroll, rect.center().y - lineHeight * 0.5);
+    const oldClip = p.clip;
+    p.clip = oldClip.intersect(inner.expand(2));
+    const accent = theme.accent;
+    if (start !== end && f > 0.01) {
+      const x0 = xOf(start);
+      p.fill(new Rect(vec2(origin.x + x0, origin.y), vec2(origin.x + xOf(end), origin.y + lineHeight)), Corner.radius(3), accent.alpha(0.3 * f));
+    }
+    if (glyphs) {
+      if (!field.text && field.placeholder) p.text(origin, glyphs.layout(field.placeholder, style), surface.tertiaryColor());
+      else p.text(origin, glyphs.layout(shown, style), surface.textColor());
+    }
+    const caret = new Rect(vec2(origin.x + caretX - 1, origin.y + 1), vec2(origin.x + caretX + 1, origin.y + lineHeight - 1));
+    if (focused) {
+      // Solid while typing, then blinking; a frame is asked for each blink only.
+      const phase = (now - field.blink) % 1.06;
+      if (start === end && phase < 0.56) p.fill(caret, Corner.radius(1), accent);
+      if (r.held) ctx.requestRepaint();
+      else ctx.requestRepaintAfter(phase < 0.56 ? 0.56 - phase : 1.06 - phase);
+      ctx.editText(id, field.text, field.anchor, field.caret, caret, field.password);
+    }
+    p.clip = oldClip;
+    if (f > 0.01) p.stroke(rect.expand(2), Corner.CAPSULE, 2, accent.alpha(0.55 * Math.min(f, 1)));
+    return { changed: field.text !== before.text, submitted };
   }
 
   /** Adds `slider` across the available width and returns `true` when its value changed. */

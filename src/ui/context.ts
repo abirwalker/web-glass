@@ -40,6 +40,28 @@ export interface ScrollInput {
   readonly pointer: Vec2 | null;
 }
 
+/**
+ * Where typing happens: on the web, a hidden native input, so the browser handles keys, the
+ * IME, the clipboard and undo. {@link listen} sets one up. Report its changes with
+ * {@link Context.textInput}.
+ */
+export interface TextHost {
+  /**
+   * Edits `value` with the selection from `anchor` to `caret`, in UTF-16 code units. `at` is
+   * where the caret is drawn, in points, for the IME's window.
+   */
+  edit(value: string, anchor: number, caret: number, at: Rect, password: boolean): void;
+  /** Editing ended. */
+  stop(): void;
+}
+
+/** A change the text host reported, from {@link Context.takeTextInput}. */
+export interface TextInput {
+  readonly value: string;
+  readonly anchor: number;
+  readonly caret: number;
+}
+
 /** How a control was used this frame. */
 export interface Response {
   readonly id: string;
@@ -67,6 +89,8 @@ interface Hit {
   readonly layer: number;
   /** Registered by {@link Context.scrollArea}: takes the wheel, not the pointer. */
   readonly scroll?: boolean;
+  /** A text field, which needs the native input focused within the press. */
+  readonly text?: boolean;
 }
 
 interface Layer {
@@ -82,6 +106,8 @@ export class Context {
   readonly paint = new PaintList();
   /** Adapts glass to what is behind it. Feed it the renderer's measurements before {@link Context.begin}. */
   readonly adapter = new Adapter();
+  /** Where text fields type. Set by {@link listen}; without one, they show their text but take none. */
+  textHost: TextHost | null = null;
   /** Seconds since the last frame, at most 1/24 so a long pause is not one huge step. */
   dt = 1 / 60;
   pixelsPerPoint = 1;
@@ -114,6 +140,8 @@ export class Context {
   private revealRect: Rect | null = null;
   private repaintAt = Infinity;
   private tip = { id: '', since: 0, frame: 0 };
+  private editing: { id: string; seen: boolean } | null = null;
+  private typed: (TextInput & { id: string }) | null = null;
   private readonly springs = new Map<string, { spring: Spring; frame: number }>();
   private active: string | null = null;
   private focus: string | null = null;
@@ -148,6 +176,14 @@ export class Context {
   /** The pointer was taken away, by the system or by leaving the window: lets go without clicking. */
   pointerCancel() {
     this.queued.push({ kind: 'cancel' });
+  }
+  /** The text host's value or selection changed: the selection runs from `anchor` to `caret`. */
+  textInput(value: string, anchor: number, caret: number) {
+    this.queued.push({ kind: 'text', value, anchor, caret });
+  }
+  /** The text host lost focus to something outside the window's controls. */
+  textBlur() {
+    this.queued.push({ kind: 'textBlur' });
   }
   /** A key was pressed. Returns `true` when the context handles that key, so the page can prevent its default. */
   keyDown(key: string, shift = false): boolean {
@@ -212,6 +248,7 @@ export class Context {
     }
     this.revealing = false;
     this.revealRect = null;
+    if (this.editing) this.editing.seen = false;
     for (let i = this.keys.findIndex(k => k.key === 'Tab'); i >= 0; i = this.keys.findIndex(k => k.key === 'Tab')) {
       this.moveFocus(this.keys[i]!.shift ? -1 : 1);
       this.keys.splice(i, 1);
@@ -224,6 +261,10 @@ export class Context {
 
   /** Ends the frame, and puts what was drawn in layer order. */
   end() {
+    if (this.editing && !this.editing.seen) {
+      this.editing = null;
+      this.textHost?.stop();
+    }
     if (this.releasedNow || !this.down) this.active = null;
     if (this.focus !== null && !this.focusSeen) this.focus = null;
     if (this.queued.length) this.repaint = true;
@@ -275,15 +316,50 @@ export class Context {
     }
   }
 
+  /**
+   * Whether the topmost control at `p` in the last frame is a text field. The DOM bridge asks
+   * this within the press, as a phone opens its keyboard only for an input focused right then.
+   */
+  textFieldAt(p: Vec2): boolean {
+    let top = -1;
+    for (let i = 0; i < this.hits.length; i++) {
+      const h = this.hits[i]!;
+      if (!h.scroll && h.rect.contains(p) && (top < 0 || this.compareLayers(h.layer, this.hits[top]!.layer) >= 0)) top = i;
+    }
+    return top >= 0 && !!this.hits[top]!.text;
+  }
+
+  /** Gives keyboard focus to `id`, or takes it away with `null`. */
+  setFocus(id: string | null) {
+    this.focus = id;
+    // Given by a control drawn this frame, which may have passed focusable() already.
+    this.focusSeen = id !== null;
+    if (id === null) this.focusByKey = false;
+  }
+
+  /** Takes what the text host reported for the text field `id` since the last frame. */
+  takeTextInput(id: string): TextInput | null {
+    const t = this.typed;
+    if (!t || t.id !== id) return null;
+    this.typed = null;
+    return t;
+  }
+
+  /** Has the text host edit `value` for the focused text field `id`. Call it every frame it has focus. */
+  editText(id: string, value: string, anchor: number, caret: number, at: Rect, password: boolean) {
+    this.editing = { id, seen: true };
+    this.textHost?.edit(value, anchor, caret, at, password);
+  }
+
   /** Whether the pointer went down this frame outside `rect`, as a click that closes a popup. */
   pressedOutside(rect: Rect): boolean {
     return this.pressedNow && !!this.pointerAt && !rect.contains(this.pointerAt);
   }
 
   /** Registers `rect` as control `id` for this frame and returns how it was used. */
-  interact(id: string, rect: Rect, sense: Sense, clip: Rect = Rect.EVERYTHING): Response {
+  interact(id: string, rect: Rect, sense: Sense, clip: Rect = Rect.EVERYTHING, text = false): Response {
     const visible = rect.intersect(clip);
-    if (visible.width() > 0 && visible.height() > 0) this.hits.push({ id, rect: visible, sense, layer: this.current });
+    if (visible.width() > 0 && visible.height() > 0) this.hits.push({ id, rect: visible, sense, layer: this.current, text });
     const hovered = this.hovered === id && (this.active === null || this.active === id);
     const held = this.active === id && (this.down || this.releasedNow);
     const focused = this.focus === id;
@@ -465,6 +541,12 @@ export class Context {
           break;
         case 'key':
           this.keys.push({ key: e.key, shift: e.shift });
+          break;
+        case 'text':
+          if (this.editing) this.typed = { id: this.editing.id, value: e.value, anchor: e.anchor, caret: e.caret };
+          break;
+        case 'textBlur':
+          if (this.editing && this.focus === this.editing.id) this.focus = null;
       }
     }
     this.queued = [];
@@ -476,7 +558,8 @@ type Event =
   | { readonly kind: 'move' | 'up'; readonly p: Vec2 }
   | { readonly kind: 'down'; readonly p: Vec2; readonly touch: boolean }
   | { readonly kind: 'wheel'; readonly delta: Vec2; readonly p: Vec2 }
-  | { readonly kind: 'cancel' }
+  | { readonly kind: 'cancel' | 'textBlur' }
+  | { readonly kind: 'text'; readonly value: string; readonly anchor: number; readonly caret: number }
   | { readonly kind: 'key'; readonly key: Key; readonly shift: boolean };
 
 // DOM key names to the keys the context handles.
