@@ -87,6 +87,32 @@ test('keys the context does not use are left to the page', () => {
   assert.equal(ctx.keyDown(' '), true);
 });
 
+test('Tab past the last control, or back past the first, is left to the page', () => {
+  const ctx = new Context();
+  frame(ctx);
+  assert.equal(ctx.keyDown('Tab'), true, 'nothing focused yet: Tab comes in');
+  frame(ctx);
+  assert.equal(ctx.keyDown('Tab', true), false, 'Shift+Tab from the first control leaves');
+  let r = frame(ctx);
+  assert.deepEqual([r.a.focused, r.b.focused], [false, false]);
+  ctx.focusIn(true);
+  r = frame(ctx);
+  assert.equal(r.b.focused, true, 'coming back with Shift+Tab lands on the last control');
+  assert.equal(ctx.keyDown('Tab'), false, 'Tab from the last control leaves');
+  ctx.focusIn(false);
+  assert.equal(frame(ctx).a.focused, true, 'coming in with Tab lands on the first, wherever focus was');
+  ctx.focusOut();
+  r = frame(ctx);
+  assert.deepEqual([r.a.focused, r.b.focused], [false, false]);
+});
+
+test('Tab is left to the page when there is nothing to focus', () => {
+  const ctx = new Context();
+  ctx.begin(vec2(800, 600), 1, (clock += 1 / 60));
+  ctx.end();
+  assert.equal(ctx.keyDown('Tab'), false);
+});
+
 test('focus goes away with its control', () => {
   const ctx = new Context();
   frame(ctx);

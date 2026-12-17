@@ -200,12 +200,28 @@ export class Context {
   textBlur() {
     this.push({ kind: 'textBlur' });
   }
-  /** A key was pressed. Returns `true` when the context handles that key, so the page can prevent its default. */
+  /**
+   * A key was pressed. Returns `true` when the context handles that key, so the page can prevent
+   * its default. Tab past the last control, or Shift+Tab past the first, is the page's: focus
+   * leaves the controls and the page moves it on.
+   */
   keyDown(key: string, shift = false): boolean {
     const k = KEYS[key];
     if (!k) return false;
+    if (k === 'Tab' && this.tabLeaves(shift)) {
+      this.push({ kind: 'leave' });
+      return false;
+    }
     this.push({ kind: 'key', key: k, shift });
     return true;
+  }
+  /** Focus came in from the page by Tab: the first control takes it, or the last after Shift+Tab. */
+  focusIn(back: boolean) {
+    this.push({ kind: 'enter', back });
+  }
+  /** Focus went to the page, by a click or a screen reader, so no control has it. */
+  focusOut() {
+    this.push({ kind: 'leave' });
   }
 
   private push(e: Event) {
@@ -570,6 +586,14 @@ export class Context {
     return la.order - lb.order || la.z - lb.z;
   }
 
+  // Read from the last frame's controls, as the page has to know before the key's default runs.
+  private tabLeaves(back: boolean): boolean {
+    const list = this.focusList;
+    if (!list.length) return true;
+    const at = this.focus === null ? -1 : list.indexOf(this.focus);
+    return at >= 0 && at === (back ? 0 : list.length - 1);
+  }
+
   private moveFocus(direction: 1 | -1) {
     const list = this.focusList;
     if (!list.length) return;
@@ -630,6 +654,14 @@ export class Context {
           break;
         case 'textBlur':
           if (this.editing && this.focus === this.editing.id) this.focus = null;
+          break;
+        case 'enter':
+          this.focus = null;
+          this.keys.push({ key: 'Tab', shift: e.back });
+          break;
+        case 'leave':
+          this.focus = null;
+          this.focusByKey = false;
       }
     }
     this.queued = [];
@@ -641,7 +673,8 @@ type Event =
   | { readonly kind: 'move' | 'up'; readonly p: Vec2 }
   | { readonly kind: 'down'; readonly p: Vec2; readonly touch: boolean }
   | { readonly kind: 'wheel'; readonly delta: Vec2; readonly p: Vec2 }
-  | { readonly kind: 'cancel' | 'textBlur' }
+  | { readonly kind: 'cancel' | 'textBlur' | 'leave' }
+  | { readonly kind: 'enter'; readonly back: boolean }
   | { readonly kind: 'text'; readonly value: string; readonly anchor: number; readonly caret: number }
   | { readonly kind: 'key'; readonly key: Key; readonly shift: boolean }
   | { readonly kind: 'access'; readonly id: string; readonly action: AccessAction };

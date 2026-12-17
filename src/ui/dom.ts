@@ -19,10 +19,12 @@ class InputHost implements TextHost {
   private last = { value: '', anchor: 0, caret: 0 };
   private readonly canvas: HTMLCanvasElement;
   private readonly ctx: Context;
+  private readonly release: () => void;
 
-  constructor(canvas: HTMLCanvasElement, ctx: Context) {
+  constructor(canvas: HTMLCanvasElement, ctx: Context, release: () => void) {
     this.canvas = canvas;
     this.ctx = ctx;
+    this.release = release;
     this.input.autocomplete = 'off';
     // Off, so its lines are only the ones the text breaks itself; the control wraps the rest.
     this.area.wrap = 'off';
@@ -52,8 +54,14 @@ class InputHost implements TextHost {
     if (document.activeElement !== i) i.focus({ preventScroll: true });
   }
 
+  // Focus goes back to the canvas, so the keys keep reaching the controls.
   stop() {
-    this.focused()?.blur();
+    if (this.focused()) this.release();
+  }
+
+  /** Whether `node` is one of the elements that edit text. */
+  has(node: unknown): boolean {
+    return node === this.input || node === this.area;
   }
 
   remove() {
@@ -73,7 +81,9 @@ class InputHost implements TextHost {
       position: 'fixed', left: '0', top: '0', width: '1px', height: '16px', padding: '0', border: '0',
       opacity: '0', pointerEvents: 'none', fontSize: '16px', caretColor: 'transparent', resize: 'none', overflow: 'hidden',
     });
-    document.body.append(i);
+    // Out of the page's tab order, which reaches the controls through the canvas.
+    i.tabIndex = -1;
+    this.canvas.after(i);
     i.addEventListener('input', this.report);
     i.addEventListener('select', this.report);
     i.addEventListener('keydown', e => {
@@ -84,8 +94,8 @@ class InputHost implements TextHost {
       // The textarea's own lines are not the ones drawn, so the control moves between them.
       const moves = lines && plain && (e.key === 'ArrowUp' || e.key === 'ArrowDown' || e.key === 'Home' || e.key === 'End');
       if (e.key === 'Tab' || e.key === 'Escape' || (e.key === 'Enter' && !lines) || moves) {
-        e.preventDefault();
-        ctx.keyDown(e.key, e.shiftKey);
+        if (ctx.keyDown(e.key, e.shiftKey)) e.preventDefault();
+        else skipCanvas(this.canvas);
       }
       // Arrows and Home move the selection after this event.
       setTimeout(this.report);
@@ -116,6 +126,13 @@ class InputHost implements TextHost {
   };
 }
 
+// A Tab out of the controls would land on the canvas, which leads back in, so the move skips it.
+function skipCanvas(canvas: HTMLCanvasElement) {
+  const was = canvas.tabIndex;
+  canvas.tabIndex = -1;
+  setTimeout(() => { canvas.tabIndex = was; });
+}
+
 /**
  * Mirrors the controls as see-through elements over the canvas, each where its control is drawn,
  * so a screen reader reads them, a finger exploring the screen finds them, and what the reader
@@ -125,6 +142,7 @@ class AccessMirror implements AccessHost {
   readonly root = document.createElement('div');
   private readonly elements = new Map<string, { el: HTMLElement; role: string }>();
   private focus: string | null = null;
+  private focusNode: string | null = null;
   private readonly canvas: HTMLCanvasElement;
   private readonly ctx: Context;
   private readonly host: InputHost;
@@ -161,8 +179,10 @@ class AccessMirror implements AccessHost {
     const node = nodes.find(n => n.id === focus) ?? nodes.find(n => n.checked && n.id.startsWith(`${focus}#`));
     // A text box reads through the hidden input that edits it, which is focused already.
     if (node?.role === 'textbox') this.host.element(node.multiline ? 'lines' : 'line').ariaLabel = node.label;
-    const moved = focus !== this.focus;
+    // By part, as arrows move a tab bar's selection while the bar keeps focus.
+    const moved = node?.id !== this.focusNode;
     this.focus = focus;
+    this.focusNode = node?.id ?? null;
     if (moved && byKey && node && node.role !== 'textbox') this.elements.get(node.id)?.el.focus({ preventScroll: true });
   }
 
@@ -244,7 +264,16 @@ function setAttr(el: Element, name: string, value: string | null) {
 
 /** Starts listening and returns a function that stops. */
 export function listen(canvas: HTMLCanvasElement, ctx: Context): () => void {
-  const host = new InputHost(canvas, ctx);
+  // Tab reaches the controls through the canvas. Focusing it ourselves is no entry from the page.
+  const tabbable = !canvas.hasAttribute('tabindex');
+  if (tabbable) canvas.tabIndex = 0;
+  let quiet = false;
+  const focusCanvas = () => {
+    quiet = true;
+    canvas.focus({ preventScroll: true });
+    quiet = false;
+  };
+  const host = new InputHost(canvas, ctx, focusCanvas);
   ctx.textHost = host;
   const mirror = new AccessMirror(canvas, ctx, host);
   ctx.accessHost = mirror;
@@ -259,6 +288,8 @@ export function listen(canvas: HTMLCanvasElement, ctx: Context): () => void {
     // A phone opens its keyboard only for an input focused within the press itself.
     const text = ctx.textFieldAt(at(e));
     if (text) host.element(text).focus({ preventScroll: true });
+    // Keys go to the canvas from now on. An edit in progress keeps its input until the context ends it.
+    else if (!host.has(document.activeElement) && document.activeElement !== canvas) focusCanvas();
     // A finger or pen drags scroll areas; a mouse uses the wheel and the scroll bar.
     ctx.pointerDown(at(e), e.pointerType !== 'mouse');
   };
@@ -274,11 +305,24 @@ export function listen(canvas: HTMLCanvasElement, ctx: Context): () => void {
     ctx.wheel(vec2(e.deltaX * unit, e.deltaY * unit), at(e));
     e.preventDefault();
   };
-  // The page's Tab, Space and arrows would move focus or scroll; the controls use them instead.
+  // While the canvas or a mirror element has focus, Tab, Space and arrows are the controls', not the page's.
   const key = (e: KeyboardEvent) => {
     // Home and End stay the page's; only a focused text area takes them, from its own element.
     if (e.altKey || e.ctrlKey || e.metaKey || e.key === 'Home' || e.key === 'End') return;
     if (ctx.keyDown(e.key, e.shiftKey)) e.preventDefault();
+    else if (e.key === 'Tab') skipCanvas(canvas);
+  };
+  const focusIn = (e: FocusEvent) => {
+    if (quiet) return;
+    // Shift+Tab from what follows the canvas comes in at the last control.
+    const from = e.relatedTarget;
+    ctx.focusIn(from instanceof Node && (canvas.compareDocumentPosition(from) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0);
+  };
+  const focusOut = (e: FocusEvent) => {
+    const to = e.relatedTarget;
+    const inside = to === canvas || host.has(to) || (to instanceof Node && mirror.root.contains(to));
+    // Leaving the window keeps the focus for when it comes back.
+    if (document.hasFocus() && !inside) ctx.focusOut();
   };
   // Keeps the hidden input focused through a press on the canvas; the context decides focus.
   const keepFocus = (e: MouseEvent) => e.preventDefault();
@@ -288,7 +332,12 @@ export function listen(canvas: HTMLCanvasElement, ctx: Context): () => void {
   canvas.addEventListener('pointerup', up);
   canvas.addEventListener('pointercancel', cancel);
   canvas.addEventListener('wheel', wheel, { passive: false });
-  addEventListener('keydown', key);
+  canvas.addEventListener('focus', focusIn);
+  const keyTargets: HTMLElement[] = [canvas, mirror.root];
+  for (const el of keyTargets) {
+    el.addEventListener('keydown', key);
+    el.addEventListener('focusout', focusOut);
+  }
   return () => {
     canvas.removeEventListener('mousedown', keepFocus);
     canvas.removeEventListener('pointerdown', down);
@@ -296,7 +345,12 @@ export function listen(canvas: HTMLCanvasElement, ctx: Context): () => void {
     canvas.removeEventListener('pointerup', up);
     canvas.removeEventListener('pointercancel', cancel);
     canvas.removeEventListener('wheel', wheel);
-    removeEventListener('keydown', key);
+    canvas.removeEventListener('focus', focusIn);
+    for (const el of keyTargets) {
+      el.removeEventListener('keydown', key);
+      el.removeEventListener('focusout', focusOut);
+    }
+    if (tabbable) canvas.removeAttribute('tabindex');
     host.remove();
     mirror.remove();
     if (ctx.textHost === host) ctx.textHost = null;
