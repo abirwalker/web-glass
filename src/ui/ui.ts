@@ -19,6 +19,7 @@ import type { ImageFit, Picture } from '../picture.ts';
 import type { ColorPicker } from '../widgets/color-picker.ts';
 import { applyPress } from '../widgets/press.ts';
 import type { NavList } from '../widgets/list.ts';
+import type { Collapsing } from '../widgets/collapsing.ts';
 import type { Alert } from '../widgets/alert.ts';
 import { Button, buttonContent } from '../widgets/button.ts';
 import type { ButtonGroup } from '../widgets/button-group.ts';
@@ -970,6 +971,61 @@ export class Ui {
       p.clip = clip;
     }
     return out;
+  }
+
+  /**
+   * Adds `section`'s title, and under it the content `f` draws while the section is open.
+   * Returns `true` when the title was clicked and the section opened or closed.
+   */
+  collapsing(section: Collapsing, f: (ui: Ui) => void): boolean {
+    const ctx = this.ctx;
+    ctx.claim(section, 'Collapsing');
+    const id = this.nextId();
+    const rect = this.allocate(vec2(this.availableWidth(), 30));
+    const r = this.interact(id, rect, 'click');
+    ctx.focusable(id, rect);
+    if (r.clicked) section.open = !section.open;
+    this.describe(id, rect, { role: 'button', label: section.title, expanded: section.open });
+    const { t, moving } = section.frame(ctx.theme, ctx.dt);
+    const p = ctx.paint;
+    // The chevron points right when closed and turns a quarter to point down as it opens.
+    const mid = vec2(rect.min.x + 8, rect.center().y);
+    const a = (t * Math.PI) / 2;
+    const turn = (x: number, y: number) => mid.add(vec2(x * Math.cos(a) - y * Math.sin(a), x * Math.sin(a) + y * Math.cos(a)));
+    const chevron = this.surface.secondaryColor();
+    p.line(turn(-2.4, -5), turn(2.8, 0), 2.1, chevron);
+    p.line(turn(2.8, 0), turn(-2.4, 5), 2.1, chevron);
+    if (p.glyphs) {
+      const l = p.glyphs.layout(section.title, { size: ctx.theme.bodySize, weight: 600 });
+      p.text(vec2(rect.min.x + 22, rect.center().y - l.height / 2), l, this.surface.textColor());
+    }
+    this.focusRing(id, rect, 8);
+    // Laid out once while closed too, so the first open knows how far to slide.
+    if (t > 0.002 || section.height === 0) {
+      const shown = section.height * Math.max(t, 0);
+      const top = rect.max.y + 4;
+      const body = new Ui(ctx, new Rect(vec2(rect.min.x + 22, top), vec2(rect.max.x, this.maxRect.max.y)), `${id}/body`, this.surface);
+      body.spacing = this.spacing;
+      // Fully open, it leaves room below for focus rings and pressed glass that reach past the content.
+      const reveal = new Rect(vec2(-1e6, rect.max.y), vec2(1e6, top + shown + (t > 0.98 ? 40 : 0)));
+      body.clip = this.clip.intersect(reveal);
+      const clip = p.clip;
+      const opacity = p.opacity;
+      p.clip = clip.intersect(reveal);
+      p.opacity = opacity * Math.min(Math.max((t - 0.15) / 0.85, 0), 1);
+      f(body);
+      p.clip = clip;
+      p.opacity = opacity;
+      const height = body.used().size().y + 4;
+      if (Math.abs(height - section.height) > 0.5) {
+        section.height = height;
+        ctx.requestRepaint();
+      }
+      // Exactly the revealed height and no spacing of its own, so it closes all the way to the title.
+      this.space(shown);
+    }
+    if (moving) ctx.requestRepaint();
+    return r.clicked;
   }
 
   /** Groups a heading and its content on a single surface. */
