@@ -95,6 +95,7 @@ test('the close button closes a closable window, which then shrinks away and tak
   const { ctx, host, run, shown } = setup(win);
   run(30);
   assert.equal(host.find('Tools')?.role, 'dialog');
+  assert.equal(host.find('Tools')?.modal, false, 'the page around a window stays usable');
   ctx.accessAction(host.find('Close')!.id, { kind: 'click' });
   run();
   assert.equal(win.open, false);

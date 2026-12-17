@@ -33,6 +33,8 @@ export interface AccessInfo {
   /** For a text box: what it holds, and whether it takes several lines. */
   readonly text?: string;
   readonly multiline?: boolean;
+  /** For a dialog: `false` when the page around it stays usable, as beside a floating window. */
+  readonly modal?: boolean;
 }
 
 /** A control as described this frame, at `rect` in points. */
