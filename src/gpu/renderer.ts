@@ -11,7 +11,7 @@
  * Glass with a {@link Glass.statKey} has the backdrop behind it measured; {@link Renderer.takeStats}
  * hands the results out a frame or two later.
  *
- * Not ported yet: images and sprites, captures of only the region behind each pass (the whole
+ * Not ported yet: sprites, captures of only the region behind each pass (the whole
  * frame is copied), damage tracking, half resolution insides and automatic quality.
  */
 import { GLASS_WORDS, SHAPE_WORDS } from './glass-list.ts';
@@ -19,6 +19,7 @@ import { MASK_WORDS, SHAPE_INST_WORDS, type PaintList } from './paint-list.ts';
 import { plan, type Plan } from './plan.ts';
 import { BLUR_WGSL, COMMON_WGSL, GLASS_WGSL, SHAPE_WGSL, STATS_WGSL } from './shaders.ts';
 import type { Stat } from '../adapt.ts';
+import type { Picture } from '../picture.ts';
 import { TextAtlas } from './text-atlas.ts';
 
 // rust-glass's chain depth: the glass shader reads levels 0 to 5.
@@ -40,6 +41,8 @@ const MAX_PASSES = 64;
 const INFO_STRIDE = 256;
 // Readbacks in flight: a measurement arrives a frame or two after it is made.
 const READBACKS = 3;
+// A picture not drawn for this many frames leaves the GPU. Frames are drawn only when something changes, so this is not time.
+const PICTURE_FRAMES = 120;
 const TEXTURE = { COPY_SRC: 0x1, COPY_DST: 0x2, TEXTURE_BINDING: 0x4, RENDER_ATTACHMENT: 0x10 } as const;
 
 /** What the renderer draws behind everything: anything WebGPU can copy from, such as a canvas or a video. */
@@ -102,10 +105,13 @@ export class Renderer {
   private readonly presentPipeline: GPURenderPipeline;
   private readonly glassPipeline: GPURenderPipeline;
   private readonly shapePipeline: GPURenderPipeline;
-  // Sprites and images are not ported yet; the shape shader still binds a texture for each.
+  // Sprites are not ported yet, and shapes without a picture sample nothing; both still need a texture bound.
   private readonly blank: GPUTexture;
   private readonly atlasGroup: GPUBindGroup;
   private readonly imageGroup: GPUBindGroup;
+  private readonly imageLayout: GPUBindGroupLayout;
+  private readonly pictures = new Map<Picture, { texture: GPUTexture; group: GPUBindGroup; version: number; used: number }>();
+  private frameCount = 0;
   private scene: GPUTexture | null = null;
   private frameTexture: GPUTexture | null = null;
   private frameView: GPUTextureView | null = null;
@@ -222,6 +228,7 @@ export class Renderer {
       layout: twoTextures, entries: [{ binding: 0, resource: this.atlas.createView() }, { binding: 1, resource: blankView }],
     });
     this.imageGroup = device.createBindGroup({ layout: oneTexture, entries: [{ binding: 0, resource: blankView }] });
+    this.imageLayout = oneTexture;
 
     this.statsLayout = device.createBindGroupLayout({
       entries: [
@@ -276,6 +283,7 @@ export class Renderer {
     const measure = this.measurePlan(paint, p.glassOrder, p.passes, width, height);
 
     const encoder = device.createCommandEncoder();
+    const pictureGroups = paint.pictures().map(picture => this.picture(picture, encoder));
     const frame = { texture: this.frameTexture! };
     const level0 = { texture: scene, mipLevel: 0 };
     encoder.copyTextureToTexture(level0, frame, [width, height]);
@@ -313,7 +321,7 @@ export class Renderer {
           draw.setPipeline(this.shapePipeline);
           draw.setBindGroup(0, this.shapeGroup!);
           draw.setBindGroup(1, this.atlasGroup);
-          draw.setBindGroup(2, this.imageGroup);
+          draw.setBindGroup(2, run.picture >= 0 ? pictureGroups[run.picture]! : this.imageGroup);
         }
         draw.draw(4, run.count, 0, run.start);
       }
@@ -330,6 +338,12 @@ export class Renderer {
     const slot = measure.keys.length ? this.readbacks.find(r => !r.busy) : undefined;
     if (slot) encoder.copyBufferToBuffer(this.stats, 0, slot.buffer, 0, measure.keys.length * 8);
     device.queue.submit([encoder.finish()]);
+    this.frameCount++;
+    for (const [picture, { texture, used }] of this.pictures) {
+      if (this.frameCount - used <= PICTURE_FRAMES) continue;
+      texture.destroy();
+      this.pictures.delete(picture);
+    }
     if (slot) this.readBack(slot, measure.keys);
   }
 
@@ -388,12 +402,53 @@ export class Renderer {
     return { keys, ranges };
   }
 
+  // The picture's texture, uploaded with its mip chain when it is new or has changed.
+  private picture(picture: Picture, encoder: GPUCommandEncoder): GPUBindGroup {
+    let entry = this.pictures.get(picture);
+    const { width, height } = picture;
+    // A canvas or video can change size; its texture cannot.
+    if (entry && (entry.texture.width !== width || entry.texture.height !== height)) {
+      entry.texture.destroy();
+      entry = undefined;
+    }
+    if (!entry) {
+      const texture = this.device.createTexture({
+        label: 'picture', size: [width, height], format: SCENE_FORMAT,
+        mipLevelCount: Math.floor(Math.log2(Math.max(width, height))) + 1,
+        usage: TEXTURE.TEXTURE_BINDING | TEXTURE.COPY_DST | TEXTURE.RENDER_ATTACHMENT,
+      });
+      entry = { texture, group: this.device.createBindGroup({ layout: this.imageLayout, entries: [{ binding: 0, resource: texture.createView() }] }), version: picture.version - 1, used: 0 };
+      this.pictures.set(picture, entry);
+    }
+    if (entry.version !== picture.version) {
+      this.device.queue.copyExternalImageToTexture({ source: picture.source }, { texture: entry.texture }, [width, height]);
+      // Smaller copies for a picture drawn small, so it does not shimmer as it shrinks.
+      for (let level = 1; level < entry.texture.mipLevelCount; level++) {
+        const down = encoder.beginRenderPass({
+          colorAttachments: [{ view: entry.texture.createView({ baseMipLevel: level, mipLevelCount: 1 }), loadOp: 'clear', storeOp: 'store' }],
+        });
+        down.setPipeline(this.downPipeline);
+        down.setBindGroup(0, this.device.createBindGroup({
+          layout: this.textureLayout,
+          entries: [{ binding: 0, resource: entry.texture.createView({ baseMipLevel: level - 1, mipLevelCount: 1 }) }, { binding: 1, resource: this.sampler }],
+        }));
+        down.draw(3);
+        down.end();
+      }
+      entry.version = picture.version;
+    }
+    entry.used = this.frameCount;
+    return entry.group;
+  }
+
   /** Passes with glass in the last frame. Each one after the first copies the frame back and blurs it again. */
   passes(): number {
     return this.glassPasses;
   }
 
   destroy() {
+    for (const { texture } of this.pictures.values()) texture.destroy();
+    this.pictures.clear();
     this.scene?.destroy();
     this.frameTexture?.destroy();
     this.blank.destroy();

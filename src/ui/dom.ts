@@ -183,7 +183,7 @@ class AccessMirror implements AccessHost {
       input.type = 'range';
       input.addEventListener('input', () => ctx.accessAction(id, { kind: 'set', value: Number(input.value) }));
       el = input;
-    } else if (n.role === 'text' || n.role === 'progressbar') {
+    } else if (n.role === 'text' || n.role === 'progressbar' || n.role === 'img') {
       el = document.createElement('div');
     } else {
       el = document.createElement(n.role === 'textbox' ? 'div' : 'button');
@@ -215,9 +215,10 @@ class AccessMirror implements AccessHost {
       setAttr(el, 'aria-valuetext', fraction ? `${Math.round((n.value ?? 0) * 100)}%` : null);
       return;
     }
-    const text = n.role === 'textbox' ? (n.text ?? '') : n.label;
+    const text = n.role === 'textbox' ? (n.text ?? '') : n.role === 'img' ? '' : n.label;
     if (el.textContent !== text) el.textContent = text;
-    setAttr(el, 'aria-label', n.role === 'textbox' || (n.role === 'progressbar' && n.label) ? n.label || null : null);
+    const named = n.role === 'textbox' || n.role === 'img' || (n.role === 'progressbar' && n.label);
+    setAttr(el, 'aria-label', named ? n.label || null : null);
     const checks = n.role === 'checkbox' || n.role === 'radio' || n.role === 'switch' || n.role === 'menuitemcheckbox';
     setAttr(el, 'aria-checked', checks ? String(!!n.checked) : null);
     setAttr(el, 'aria-selected', n.role === 'tab' ? String(!!n.checked) : null);

@@ -9,6 +9,7 @@ import { Rect, vec2, type Vec2 } from '../geometry.ts';
 import { Corner, type Glass } from '../material.ts';
 import { GlassList, type GlassSettings } from './glass-list.ts';
 import type { Icon } from '../icon.ts';
+import { fitPicture, type ImageFit, type Picture } from '../picture.ts';
 import type { GlyphSource, TextLayout } from './text.ts';
 
 /** 32 bit words in one `Shape` of the shape shader: 112 bytes. */
@@ -43,6 +44,8 @@ export interface Command {
   readonly glass: boolean;
   readonly index: number;
   readonly layer: number;
+  /** For an image, its picture in {@link PaintList.pictures}; -1 for anything else. */
+  readonly picture: number;
 }
 
 export class PaintList {
@@ -64,6 +67,7 @@ export class PaintList {
   /** Masks added since {@link PaintList.begin}. */
   maskCount = 0;
   private probeList: Probe[] = [];
+  private pictureList: Picture[] = [];
   private shapeData = new ArrayBuffer(SHAPE_INST_WORDS * 4 * 64);
   /** Shapes added since {@link PaintList.begin}. */
   shapeCount = 0;
@@ -83,6 +87,30 @@ export class PaintList {
     this.ranks = null;
     this.maskCount = 0;
     this.probeList = [];
+    this.pictureList = [];
+  }
+
+  /** The pictures the frame draws, which {@link Command.picture} points into. */
+  pictures(): readonly Picture[] {
+    return this.pictureList;
+  }
+
+  /**
+   * Draws `picture` in `rect` with `corner`, filling it as `fit` says: `cover` crops it to fill
+   * the rectangle, `contain` shows all of it inside, and `fill` stretches it.
+   */
+  image(rect: Rect, corner: Corner, picture: Picture, fit: ImageFit = 'cover') {
+    if (picture.width <= 0 || picture.height <= 0 || this.opacity <= 0.002) return;
+    const { box, uv } = fitPicture(picture.width, picture.height, rect.width(), rect.height(), fit);
+    const w = rect.width();
+    const h = rect.height();
+    const at = new Rect(vec2(rect.min.x + w * box[0], rect.min.y + h * box[1]), vec2(rect.min.x + w * box[2], rect.min.y + h * box[3]));
+    const s = this.base(at, Color.WHITE, corner);
+    s.uv = uv;
+    s.kind = ShapeKind.IMAGE;
+    let i = this.pictureList.indexOf(picture);
+    if (i < 0) i = this.pictureList.push(picture) - 1;
+    this.push(s, i);
   }
 
   /** Glass elements with a {@link Glass.statKey}, whose backdrop the renderer measures. */
@@ -266,7 +294,7 @@ export class PaintList {
     const before = this.glass.glassCount;
     this.glass.add(g, this.settings, this.opacity, this.clip, this.mask);
     if (this.glass.glassCount === before) return;
-    this.cmds.push({ glass: true, index: before, layer: this.layer });
+    this.cmds.push({ glass: true, index: before, layer: this.layer, picture: -1 });
     const first = g.shapes[0];
     if (g.statKey !== null && first) {
       const s = this.settings.ppp;
@@ -299,7 +327,7 @@ export class PaintList {
     };
   }
 
-  private push(s: Shape) {
+  private push(s: Shape, picture = -1) {
     if (s.color.a <= 0 && s.color2.a <= 0) return;
     // Shapes entirely outside the clip draw nothing.
     const e = (s.kind === ShapeKind.RRECT ? s.soft * 2.5 : 0) + s.stroke;
@@ -315,7 +343,7 @@ export class PaintList {
     u[at + SHAPE_INST_FIELD.mask] = this.mask;
     f[at + SHAPE_INST_FIELD.power] = s.power;
     f[at + SHAPE_INST_FIELD.power + 1] = 0;
-    this.cmds.push({ glass: false, index: this.shapeCount, layer: this.layer });
+    this.cmds.push({ glass: false, index: this.shapeCount, layer: this.layer, picture });
     this.shapeCount++;
   }
 }

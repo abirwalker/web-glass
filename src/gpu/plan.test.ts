@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { Color } from '../color.ts';
 import { Rect, rect } from '../geometry.ts';
 import { Glass, Material } from '../material.ts';
+import { Picture } from '../picture.ts';
 import { PaintList } from './paint-list.ts';
 import { plan } from './plan.ts';
 
@@ -85,4 +86,20 @@ test('transparent shapes and shapes outside the clip are dropped', () => {
   paint.fill(rect(200, 200, 10, 10), 2, Color.RED);
   paint.fill(rect(50, 50, 10, 10), 2, Color.RED);
   assert.equal(paint.shapeCount, 1);
+});
+
+test('a run of shapes binds one picture, and shapes without one join any run', () => {
+  const a = new Picture({ width: 4, height: 4 } as unknown as HTMLCanvasElement);
+  const b = new Picture({ width: 4, height: 4 } as unknown as HTMLCanvasElement);
+  const paint = new PaintList();
+  paint.begin(SETTINGS);
+  paint.fill(rect(0, 0, 50, 50), 8, Color.RED);
+  paint.image(rect(60, 0, 50, 50), 8, a);
+  paint.fill(rect(120, 0, 50, 50), 8, Color.RED);
+  paint.image(rect(180, 0, 50, 50), 8, b);
+  paint.image(rect(240, 0, 50, 50), 8, a);
+  const p = planOf(paint);
+  assert.deepEqual(describe(p), [['s0,1,2', 's3', 's4']]);
+  assert.deepEqual(p.passes[0]!.runs.map(r => r.picture), [0, 1, 0]);
+  assert.deepEqual(paint.pictures(), [a, b]);
 });

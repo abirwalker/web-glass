@@ -12,6 +12,7 @@ export { lerp, Rect, rect, smoothstep, Vec2, vec2 } from './geometry.ts';
 export { Renderer, type Backdrop, type FrameOptions } from './gpu/renderer.ts';
 export type { GlyphSource, TextLayout, TextStyle } from './gpu/text.ts';
 export { ICONS, type Icon } from './icon.ts';
+export { Picture, fitPicture, type ImageFit, type PictureSource } from './picture.ts';
 export { Corner, Glass, glassShape, Material, type GlassShape } from './material.ts';
 export { DEFAULT_GLASS_TINT, Surface, Theme } from './theme.ts';
 export type { AccessAction, AccessHost, AccessInfo, AccessNode, Role } from './ui/access.ts';

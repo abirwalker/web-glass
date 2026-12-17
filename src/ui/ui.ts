@@ -15,6 +15,7 @@ import { Corner, Glass, Material } from '../material.ts';
 import { Surface } from '../theme.ts';
 import type { TextStyle } from '../gpu/text.ts';
 import type { Icon } from '../icon.ts';
+import type { ImageFit, Picture } from '../picture.ts';
 import { Button, buttonContent } from '../widgets/button.ts';
 import type { ButtonGroup } from '../widgets/button-group.ts';
 import { graphemeStops, type EditableText, type TextField } from '../widgets/text-field.ts';
@@ -1016,6 +1017,18 @@ export class Ui {
   icon(icon: Icon, size: number, color?: Color): Rect {
     const r = this.allocate(vec2(size, size));
     this.ctx.paint.icon(r.center(), size, icon, color ?? this.surface.textColor());
+    return r;
+  }
+
+  /**
+   * `picture` in a box `size` points large. `description` is read to screen readers; leave it
+   * out for a picture that only decorates.
+   */
+  image(picture: Picture, size: Vec2, options: { corner?: Corner; fit?: ImageFit; description?: string } = {}): Rect {
+    const r = this.allocate(size);
+    this.ctx.paint.image(r, options.corner ?? Corner.radius(0), picture, options.fit);
+    // Its own counter, like a label's, so a description coming and going does not shift the ids of controls after it.
+    if (options.description) this.ctx.describe(`${this.id}/image${++this.texts}`, r, { role: 'img', label: options.description });
     return r;
   }
 

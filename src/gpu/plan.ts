@@ -18,6 +18,8 @@ const MAX_PASSES = 64;
 /** Consecutive commands of one kind in a pass, drawn as one instanced draw. */
 export interface Run {
   readonly glass: boolean;
+  /** The picture its shapes sample, in {@link PaintList.pictures}, or -1. One per run, as it is bound once a draw. */
+  readonly picture: number;
   /** Into {@link Plan.shapeOrder} or {@link Plan.glassOrder}. */
   readonly start: number;
   readonly count: number;
@@ -152,8 +154,11 @@ export function plan(input: PlanInput, width: number, height: number): Plan {
     for (const cmd of list) {
       const order = cmd.glass ? glassOrder : shapeOrder;
       const last = runs[runs.length - 1];
-      if (last && last.glass === cmd.glass) runs[runs.length - 1] = { ...last, count: last.count + 1 };
-      else runs.push({ glass: cmd.glass, start: order.length, count: 1 });
+      // Shapes that sample no picture run with any picture's shapes, as they ignore the binding.
+      const picture = cmd.picture;
+      if (last && last.glass === cmd.glass && (picture < 0 || last.picture < 0 || last.picture === picture)) {
+        runs[runs.length - 1] = { ...last, count: last.count + 1, picture: Math.max(last.picture, picture) };
+      } else runs.push({ glass: cmd.glass, start: order.length, count: 1, picture });
       order.push(cmd.index);
     }
     passes.push({ runs, hasGlass: runs.some(r => r.glass) });
