@@ -23,9 +23,13 @@ export type Sense = 'hover' | 'click' | 'press' | 'drag';
  * Within one order, the layer pressed or shown last is on top.
  */
 export type Order = 'background' | 'content' | 'bar' | 'window' | 'modal' | 'popup' | 'toast' | 'tooltip';
+// Seconds between presses that count as a double click.
+const DOUBLE_PRESS = 0.45;
 const ORDERS: readonly Order[] = ['background', 'content', 'bar', 'window', 'modal', 'popup', 'toast', 'tooltip'];
 
-export type Key = 'Tab' | 'Enter' | 'Space' | 'Escape' | 'ArrowLeft' | 'ArrowRight' | 'ArrowUp' | 'ArrowDown';
+export type Key = 'Tab' | 'Enter' | 'Space' | 'Escape' | 'ArrowLeft' | 'ArrowRight' | 'ArrowUp' | 'ArrowDown' | 'Home' | 'End';
+/** What a text control edits: one line, several lines, or one line shown as dots. */
+export type TextKind = 'line' | 'lines' | 'password';
 
 /** What reached a scroll area this frame, from {@link Context.scrollArea}. */
 export interface ScrollInput {
@@ -50,7 +54,7 @@ export interface TextHost {
    * Edits `value` with the selection from `anchor` to `caret`, in UTF-16 code units. `at` is
    * where the caret is drawn, in points, for the IME's window.
    */
-  edit(value: string, anchor: number, caret: number, at: Rect, password: boolean): void;
+  edit(value: string, anchor: number, caret: number, at: Rect, kind: TextKind): void;
   /** Editing ended. */
   stop(): void;
 }
@@ -89,8 +93,8 @@ interface Hit {
   readonly layer: number;
   /** Registered by {@link Context.scrollArea}: takes the wheel, not the pointer. */
   readonly scroll?: boolean;
-  /** A text field, which needs the native input focused within the press. */
-  readonly text?: boolean;
+  /** A text control, which needs the native input focused within the press. */
+  readonly text?: TextKind;
 }
 
 interface Layer {
@@ -124,6 +128,8 @@ export class Context {
   private delta = Vec2.ZERO;
   private wheelDelta = Vec2.ZERO;
   private origin = Vec2.ZERO;
+  private presses = 0;
+  private lastPress = -Infinity;
   private touch = false;
   private keys: { key: Key; shift: boolean }[] = [];
   // Input since the last begin.
@@ -321,13 +327,13 @@ export class Context {
    * Whether the topmost control at `p` in the last frame is a text field. The DOM bridge asks
    * this within the press, as a phone opens its keyboard only for an input focused right then.
    */
-  textFieldAt(p: Vec2): boolean {
+  textFieldAt(p: Vec2): TextKind | null {
     let top = -1;
     for (let i = 0; i < this.hits.length; i++) {
       const h = this.hits[i]!;
       if (!h.scroll && h.rect.contains(p) && (top < 0 || this.compareLayers(h.layer, this.hits[top]!.layer) >= 0)) top = i;
     }
-    return top >= 0 && !!this.hits[top]!.text;
+    return top >= 0 ? (this.hits[top]!.text ?? null) : null;
   }
 
   /** Gives keyboard focus to `id`, or takes it away with `null`. */
@@ -347,9 +353,9 @@ export class Context {
   }
 
   /** Has the text host edit `value` for the focused text field `id`. Call it every frame it has focus. */
-  editText(id: string, value: string, anchor: number, caret: number, at: Rect, password: boolean) {
+  editText(id: string, value: string, anchor: number, caret: number, at: Rect, kind: TextKind) {
     this.editing = { id, seen: true };
-    this.textHost?.edit(value, anchor, caret, at, password);
+    this.textHost?.edit(value, anchor, caret, at, kind);
   }
 
   /** Whether the pointer went down this frame outside `rect`, as a click that closes a popup. */
@@ -358,7 +364,7 @@ export class Context {
   }
 
   /** Registers `rect` as control `id` for this frame and returns how it was used. */
-  interact(id: string, rect: Rect, sense: Sense, clip: Rect = Rect.EVERYTHING, text = false): Response {
+  interact(id: string, rect: Rect, sense: Sense, clip: Rect = Rect.EVERYTHING, text?: TextKind): Response {
     const visible = rect.intersect(clip);
     if (visible.width() > 0 && visible.height() > 0) this.hits.push({ id, rect: visible, sense, layer: this.current, text });
     const hovered = this.hovered === id && (this.active === null || this.active === id);
@@ -421,6 +427,10 @@ export class Context {
   pressOrigin(): Vec2 {
     return this.origin;
   }
+  /** How many presses in a row the last one was: 2 for a double click, 3 for a triple. */
+  pressCount(): number {
+    return this.presses;
+  }
   /** Whether the pointer is down. */
   isPointerDown(): boolean {
     return this.down;
@@ -463,10 +473,13 @@ export class Context {
   }
   /** Takes a key pressed since the last frame, so no other control gets it. */
   takeKey(key: Key): boolean {
+    return this.takeKeyPress(key) !== null;
+  }
+  /** Like {@link Context.takeKey}, and tells whether Shift was held, as for extending a selection. */
+  takeKeyPress(key: Key): { shift: boolean } | null {
     const i = this.keys.findIndex(k => k.key === key);
-    if (i < 0) return false;
-    this.keys.splice(i, 1);
-    return true;
+    if (i < 0) return null;
+    return this.keys.splice(i, 1)[0]!;
   }
 
   /** Asks for another frame, for an animation that is still running. */
@@ -528,13 +541,17 @@ export class Context {
         case 'move':
           this.pointerAt = e.p;
           break;
-        case 'down':
+        case 'down': {
+          const again = this.time !== null && this.time - this.lastPress < DOUBLE_PRESS && e.p.sub(this.origin).length() < 6;
+          this.presses = again ? this.presses + 1 : 1;
+          this.lastPress = this.time ?? 0;
           this.pointerAt = e.p;
           this.origin = e.p;
           this.touch = e.touch;
           this.down = true;
           this.pressedNow = true;
           break;
+        }
         case 'wheel':
           this.pointerAt = e.p;
           this.wheelDelta = this.wheelDelta.add(e.delta);
@@ -577,5 +594,6 @@ type Event =
 const KEYS: Record<string, Key> = {
   Tab: 'Tab', Enter: 'Enter', ' ': 'Space', Escape: 'Escape',
   ArrowLeft: 'ArrowLeft', ArrowRight: 'ArrowRight', ArrowUp: 'ArrowUp', ArrowDown: 'ArrowDown',
+  Home: 'Home', End: 'End',
 };
 

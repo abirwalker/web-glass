@@ -17,15 +17,16 @@ import type { TextStyle } from '../gpu/text.ts';
 import type { Icon } from '../icon.ts';
 import { Button, buttonContent } from '../widgets/button.ts';
 import type { ButtonGroup } from '../widgets/button-group.ts';
-import { graphemeStops, type TextField } from '../widgets/text-field.ts';
+import { graphemeStops, type EditableText, type TextField } from '../widgets/text-field.ts';
+import { lineOf, wrap, type TextArea } from '../widgets/text-area.ts';
 import { CHECK_BOX, CHECK_GAP, CHECK_ROW, type CheckFrame, type Checkbox, type RadioGroup } from '../widgets/checkbox.ts';
 import { popupPresence, type Popup } from '../widgets/popup.ts';
-import { BAR_INSET, BAR_REST, BAR_WIDTH, barEnds, type ScrollArea } from '../widgets/scroll.ts';
+import { BAR_INSET, BAR_REST, BAR_WIDTH, barEnds, type ScrollArea, type ScrollFrame } from '../widgets/scroll.ts';
 import type { Segmented } from '../widgets/segmented.ts';
 import { Slider } from '../widgets/slider.ts';
 import { Switch } from '../widgets/switch.ts';
 import { drawTabBar, type TabBar } from '../widgets/tab-bar.ts';
-import type { Context, Response, Sense } from './context.ts';
+import type { Context, Response, Sense, TextKind } from './context.ts';
 
 export type Align = 'start' | 'center' | 'end';
 
@@ -35,6 +36,9 @@ type Dir = { readonly kind: 'vertical' } | { readonly kind: 'horizontal'; readon
 const TOOLTIP_KEY = newKey();
 const MENU_ITEM_HEIGHT = 36;
 const MENU_ITEM_CORNER = Corner.radius(14);
+const AREA_RADIUS = 18;
+// Room around the text of a text area.
+const AREA_PAD = vec2(14, 10);
 
 /** What a row of a menu shows besides its label. */
 export interface MenuItemOptions {
@@ -165,7 +169,7 @@ export class Ui {
   }
 
   /** Registers `rect` for input as the control `id`. */
-  interact(id: string, rect: Rect, sense: Sense, text = false): Response {
+  interact(id: string, rect: Rect, sense: Sense, text?: TextKind): Response {
     this.last = this.ctx.interact(id, rect, sense, this.clip, text);
     return this.last;
   }
@@ -421,20 +425,13 @@ export class Ui {
     const glyphs = p.glyphs;
     const rect = this.allocate(vec2(field.width ?? Math.min(Math.max(this.availableWidth(), 80), 420), theme.controlHeight));
     const id = this.nextId();
-    const r = this.interact(id, rect, 'drag', true);
+    const r = this.interact(id, rect, 'drag', field.password ? 'password' : 'line');
     ctx.focusable(id, rect);
     const now = ctx.now();
     const before = { text: field.text, anchor: field.anchor, caret: field.caret };
     if (r.pressed) ctx.setFocus(id);
     let focused = r.focused || r.pressed;
-    const typed = focused ? ctx.takeTextInput(id) : null;
-    if (typed) {
-      field.text = typed.value;
-      field.anchor = typed.anchor;
-      field.caret = typed.caret;
-    }
-    // Also keeps the selection inside text that the app changed.
-    field.select(field.anchor, field.caret);
+    this.takeTyping(id, field, focused);
 
     const showClear = field.clearButton && field.text.length > 0;
     const inner = new Rect(vec2(rect.min.x + 14 + (field.icon ? 22 : 0), rect.min.y), vec2(rect.max.x - (showClear ? 34 : 14), rect.max.y));
@@ -455,8 +452,10 @@ export class Ui {
     // Mapped with the scroll that was drawn, so a press lands where the text was seen. The anchor
     // is where the press began, which the pointer may have left within the same frame.
     const textX = inner.min.x - field.scroll;
-    if (r.pressed) field.anchor = indexAt(ctx.pressOrigin().x - textX);
-    if (r.pointer && (r.pressed || r.held)) field.caret = indexAt(r.pointer.x - textX);
+    // A double press on a password selects all of it, as its words are hidden.
+    const presses = field.password && ctx.pressCount() > 1 ? 3 : ctx.pressCount();
+    if (r.pressed) field.press(indexAt(ctx.pressOrigin().x - textX), presses);
+    if (r.pointer && (r.pressed || r.held)) field.drag(indexAt(r.pointer.x - textX));
     let submitted = false;
     if (focused) {
       if (ctx.takeKey('Enter')) submitted = true;
@@ -466,14 +465,7 @@ export class Ui {
       }
     }
 
-    const hover = ctx.animate(`${id}/hover`, r.hovered ? 1 : 0, Tuning.SNAP);
-    let surface = this.surface;
-    if (surface.isGlass) p.fill(rect, Corner.CAPSULE, surface.fillColor().fade(1 + 0.4 * hover));
-    else {
-      const g = Glass.of(rect, Corner.CAPSULE, { ...theme.regular, blur: Math.max(theme.regular.blur, 4) });
-      surface = backdropSurface(ctx.adapter.prepare(field.key, g, true));
-      p.addGlass(g);
-    }
+    const surface = this.textSurface(id, rect, Corner.CAPSULE, field.key, r.hovered);
     if (field.icon) p.icon(vec2(rect.min.x + 22, rect.center().y), 16, field.icon, surface.secondaryColor());
     if (showClear) {
       const c = vec2(rect.max.x - 19, rect.center().y);
@@ -512,17 +504,187 @@ export class Ui {
       else p.text(origin, glyphs.layout(shown, style), surface.textColor());
     }
     const caret = new Rect(vec2(origin.x + caretX - 1, origin.y + 1), vec2(origin.x + caretX + 1, origin.y + lineHeight - 1));
-    if (focused) {
-      // Solid while typing, then blinking; a frame is asked for each blink only.
-      const phase = (now - field.blink) % 1.06;
-      if (start === end && phase < 0.56) p.fill(caret, Corner.radius(1), accent);
-      if (r.held) ctx.requestRepaint();
-      else ctx.requestRepaintAfter(phase < 0.56 ? 0.56 - phase : 1.06 - phase);
-      ctx.editText(id, field.text, field.anchor, field.caret, caret, field.password);
-    }
+    if (focused) this.textCaret(id, field, caret, r.held, field.password ? 'password' : 'line');
     p.clip = oldClip;
     if (f > 0.01) p.stroke(rect.expand(2), Corner.CAPSULE, 2, accent.alpha(0.55 * Math.min(f, 1)));
     return { changed: field.text !== before.text, submitted };
+  }
+
+  /**
+   * Adds `area`, a text field for several lines that wraps its text, and returns `true` when the
+   * text changed. Enter starts a new line.
+   */
+  textArea(area: TextArea): boolean {
+    const ctx = this.ctx;
+    const theme = ctx.theme;
+    const p = ctx.paint;
+    const glyphs = p.glyphs;
+    const style = { size: theme.bodySize };
+    const measure = (s: string) => (glyphs ? glyphs.layout(s, style).width : 0);
+    const glyphHeight = glyphs?.layout('Hg', style).height ?? theme.bodySize;
+    const lineHeight = Math.ceil(glyphHeight * 1.1);
+    const width = area.width ?? Math.min(Math.max(this.availableWidth(), 120), 560);
+    const textWidth = width - AREA_PAD.x * 2;
+    const id = this.nextId();
+    // Sized from the text before this frame's typing, which shows a frame later as it grows.
+    const shown = area.text ? area.wrap(textWidth, measure).length : wrap(area.placeholder, textWidth, measure).length;
+    const rows = Math.min(Math.max(shown, area.lines), area.maxLines);
+    const rect = this.allocate(vec2(width, ctx.animate(`${id}/height`, rows * lineHeight + AREA_PAD.y * 2, Tuning.SMOOTH)));
+    const r = this.interact(id, rect, 'drag', 'lines');
+    // Registered after the control, so a finger scrolls the lines while a mouse selects them.
+    const finger = ctx.scrollArea(`${id}/scroll`, rect, this.clip);
+    ctx.focusable(id, rect);
+    const now = ctx.now();
+    const before = { text: area.text, anchor: area.anchor, caret: area.caret };
+    if (r.pressed || finger.pressed) ctx.setFocus(id);
+    let focused = r.focused || r.pressed || finger.pressed;
+    this.takeTyping(id, area, focused);
+    const lines = area.wrap(textWidth, measure);
+
+    const scroller = area.scroller;
+    scroller.wheel(finger.wheel.y, now);
+    if (finger.pressed && finger.pointer) scroller.press(finger.pointer.y, now);
+    if (finger.held && finger.pointer) scroller.drag(finger.pointer.y, now);
+    if (finger.released) scroller.release(now);
+    const sf = scroller.frame(ctx.dt, now, theme.reduceMotion, false);
+    const ppp = ctx.pixelsPerPoint;
+    const top = rect.min.y + AREA_PAD.y - Math.round(sf.offset * ppp) / ppp;
+    const left = rect.min.x + AREA_PAD.x;
+
+    const text = () => area.text;
+    // A wrapped line ends where the next begins, which draws on the next line, so its caret
+    // stops before the space it wrapped after.
+    const lastStop = (n: number) => {
+      const l = lines[n]!;
+      const wrapped = n < lines.length - 1 && lines[n + 1]!.start === l.end;
+      if (!wrapped) return l.end;
+      const stops = graphemeStops(text().slice(l.start, l.end));
+      return l.start + stops[stops.length - 2]!;
+    };
+    const xOf = (i: number) => measure(text().slice(lines[lineOf(lines, i)]!.start, i));
+    const indexInLine = (n: number, x: number) => {
+      const l = lines[n]!;
+      let best = l.start;
+      let distance = Infinity;
+      for (const s of graphemeStops(text().slice(l.start, lastStop(n)))) {
+        const d = Math.abs(measure(text().slice(l.start, l.start + s)) - x);
+        if (d < distance) [best, distance] = [l.start + s, d];
+      }
+      return best;
+    };
+    const indexAt = (at: Vec2) => {
+      const n = Math.min(Math.max(Math.floor((at.y - top) / lineHeight), 0), lines.length - 1);
+      return indexInLine(n, at.x - left);
+    };
+    if (r.pressed) area.press(indexAt(ctx.pressOrigin()), ctx.pressCount());
+    if (r.pointer && (r.pressed || r.held)) area.drag(indexAt(r.pointer));
+    // A finger that lifts where it went down taps the caret into place; one that moved scrolled.
+    if (finger.released && finger.pointer && finger.pointer.sub(ctx.pressOrigin()).length() < 8) area.press(indexAt(finger.pointer), 1);
+
+    let vertical = false;
+    if (focused) {
+      if (ctx.takeKey('Escape')) {
+        ctx.setFocus(null);
+        focused = false;
+      }
+      const move = (i: number, shift: boolean) => {
+        area.caret = i;
+        if (!shift) area.anchor = i;
+      };
+      for (const [key, step] of [['ArrowUp', -1], ['ArrowDown', 1]] as const) {
+        for (let k = ctx.takeKeyPress(key); k; k = ctx.takeKeyPress(key)) {
+          const to = lineOf(lines, area.caret) + step;
+          area.goal ??= xOf(area.caret);
+          move(to < 0 ? 0 : to >= lines.length ? area.text.length : indexInLine(to, area.goal), k.shift);
+          vertical = true;
+        }
+      }
+      for (let k = ctx.takeKeyPress('Home'); k; k = ctx.takeKeyPress('Home')) move(lines[lineOf(lines, area.caret)]!.start, k.shift);
+      for (let k = ctx.takeKeyPress('End'); k; k = ctx.takeKeyPress('End')) move(lastStop(lineOf(lines, area.caret)), k.shift);
+    }
+    const changed = area.text !== before.text || area.caret !== before.caret || area.anchor !== before.anchor;
+    if (changed) {
+      area.blink = now;
+      if (!vertical) area.goal = null;
+    }
+
+    const caretLine = lineOf(lines, area.caret);
+    if (scroller.measure(rect.height(), lines.length * lineHeight + AREA_PAD.y * 2)) ctx.requestRepaint();
+    if (changed) scroller.reveal(caretLine * lineHeight, (caretLine + 1) * lineHeight + AREA_PAD.y * 2, 0, now);
+
+    const corner = Corner.radius(AREA_RADIUS);
+    const surface = this.textSurface(id, rect, corner, area.key, r.hovered);
+    const f = ctx.animate(`${id}/focus`, focused ? 1 : 0, Tuning.SMOOTH);
+    const oldClip = p.clip;
+    p.clip = oldClip.intersect(rect.shrink(1));
+    const accent = theme.accent;
+    const [start, end] = area.selection();
+    const inset = (lineHeight - glyphHeight) / 2;
+    const first = Math.max(Math.floor((rect.min.y - top) / lineHeight), 0);
+    const last = Math.min(Math.floor((rect.max.y - top) / lineHeight), lines.length - 1);
+    for (let n = first; n <= last; n++) {
+      const l = lines[n]!;
+      const y = top + n * lineHeight;
+      // A selection that runs on past a line break shows a little of it, so the break reads as selected.
+      const pastBreak = end > l.end && n < lines.length - 1 && lines[n + 1]!.start > l.end ? 6 : 0;
+      const a = Math.max(start, l.start);
+      const b = Math.min(end, l.end);
+      if (start !== end && f > 0.01 && (b > a || (pastBreak && a <= l.end))) {
+        const x0 = left + measure(area.text.slice(l.start, a));
+        const x1 = left + measure(area.text.slice(l.start, b)) + pastBreak;
+        p.fill(new Rect(vec2(x0, y), vec2(x1, y + lineHeight)), Corner.radius(3), accent.alpha(0.3 * f));
+      }
+      if (glyphs && l.end > l.start) p.text(vec2(left, y + inset), glyphs.layout(area.text.slice(l.start, l.end), style), surface.textColor());
+    }
+    if (glyphs && !area.text && area.placeholder) {
+      wrap(area.placeholder, textWidth, measure).forEach((l, n) =>
+        p.text(vec2(left, top + n * lineHeight + inset), glyphs.layout(area.placeholder.slice(l.start, l.end), style), surface.tertiaryColor()));
+    }
+    const cx = left + xOf(area.caret);
+    const cy = top + caretLine * lineHeight + inset;
+    const caret = new Rect(vec2(cx - 1, cy + 1), vec2(cx + 1, cy + glyphHeight - 1));
+    if (focused) this.textCaret(id, area, caret, r.held, 'lines');
+    p.clip = oldClip;
+    this.drawScrollBar(scroller, rect, sf);
+    if (f > 0.01) p.stroke(rect.expand(2), Corner.radius(AREA_RADIUS + 2), 2, accent.alpha(0.55 * Math.min(f, 1)));
+    return area.text !== before.text;
+  }
+
+  // Takes what was typed into the focused text control `id`. Also keeps the selection inside
+  // text that the app changed.
+  private takeTyping(id: string, text: EditableText, focused: boolean) {
+    const typed = focused ? this.ctx.takeTextInput(id) : null;
+    if (typed) {
+      text.text = typed.value;
+      text.anchor = typed.anchor;
+      text.caret = typed.caret;
+    }
+    text.select(text.anchor, text.caret);
+  }
+
+  // What a text control sits on: glass over content, a fill that brightens under the pointer on glass.
+  private textSurface(id: string, rect: Rect, corner: Corner, key: number, hovered: boolean): Surface {
+    const ctx = this.ctx;
+    const hover = ctx.animate(`${id}/hover`, hovered ? 1 : 0, Tuning.SNAP);
+    if (this.surface.isGlass) {
+      ctx.paint.fill(rect, corner, this.surface.fillColor().fade(1 + 0.4 * hover));
+      return this.surface;
+    }
+    const g = Glass.of(rect, corner, { ...ctx.theme.regular, blur: Math.max(ctx.theme.regular.blur, 4) });
+    const surface = backdropSurface(ctx.adapter.prepare(key, g, true));
+    ctx.paint.addGlass(g);
+    return surface;
+  }
+
+  // The caret of the focused text control `id`, solid while typing and then blinking, with a
+  // frame asked for each blink only. Also hands the text to the text host.
+  private textCaret(id: string, text: EditableText, caret: Rect, held: boolean, kind: TextKind) {
+    const ctx = this.ctx;
+    const phase = (ctx.now() - text.blink) % 1.06;
+    if (text.anchor === text.caret && phase < 0.56) ctx.paint.fill(caret, Corner.radius(1), ctx.theme.accent);
+    if (held) ctx.requestRepaint();
+    else ctx.requestRepaintAfter(phase < 0.56 ? 0.56 - phase : 1.06 - phase);
+    ctx.editText(id, text.text, text.anchor, text.caret, caret, kind);
   }
 
   /** Adds `slider` across the available width and returns `true` when its value changed. */
@@ -682,15 +844,21 @@ export class Ui {
     if (reveal) area.reveal(reveal.min.y - top, reveal.max.y - top, 12, now);
     if (area.measure(view.height(), ui.used().max.y - top + pad.y)) ctx.requestRepaint();
 
-    const drawn = this.scrollBar(area, view, f0.offset);
-    if (drawn && f0.bar > 0.004) {
-      const wide = 3 * f0.wide;
-      const r = new Rect(vec2(view.max.x - BAR_INSET - BAR_WIDTH - wide, drawn.top), vec2(view.max.x - BAR_INSET, drawn.top + drawn.length));
-      p.fill(r, Corner.CAPSULE, Color.black(0.38).lerp(Color.white(0.45), this.surface.darkness()).fade(f0.bar));
-    }
-    if (f0.moving) ctx.requestRepaint();
-    else if (f0.bar > 0.004) ctx.requestRepaintAfter(BAR_REST);
+    this.drawScrollBar(area, view, f0);
     return out;
+  }
+
+  // Draws the scroll bar of `area` over `view` as `f` has it, and asks for the frames it needs.
+  private drawScrollBar(area: ScrollArea, view: Rect, f: ScrollFrame) {
+    const ctx = this.ctx;
+    const drawn = this.scrollBar(area, view, f.offset);
+    if (drawn && f.bar > 0.004) {
+      const wide = 3 * f.wide;
+      const r = new Rect(vec2(view.max.x - BAR_INSET - BAR_WIDTH - wide, drawn.top), vec2(view.max.x - BAR_INSET, drawn.top + drawn.length));
+      ctx.paint.fill(r, Corner.CAPSULE, Color.black(0.38).lerp(Color.white(0.45), this.surface.darkness()).fade(f.bar));
+    }
+    if (f.moving) ctx.requestRepaint();
+    else if (f.bar > 0.004) ctx.requestRepaintAfter(BAR_REST);
   }
 
   // Where the bar of `area` goes in `view`: shorter while the content stretches past an end.

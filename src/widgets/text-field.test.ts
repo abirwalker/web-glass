@@ -1,15 +1,15 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { rect, vec2, type Rect } from '../geometry.ts';
-import { Context, type TextHost } from '../ui/context.ts';
+import { Context, type TextHost, type TextKind } from '../ui/context.ts';
 import { Ui } from '../ui/ui.ts';
-import { graphemeStops, TextField } from './text-field.ts';
+import { graphemeStops, paragraphAt, TextField, wordAt } from './text-field.ts';
 
 class FakeHost implements TextHost {
-  edits: { value: string; anchor: number; caret: number; password: boolean }[] = [];
+  edits: { value: string; anchor: number; caret: number; kind: TextKind }[] = [];
   stops = 0;
-  edit(value: string, anchor: number, caret: number, _at: Rect, password: boolean) {
-    this.edits.push({ value, anchor, caret, password });
+  edit(value: string, anchor: number, caret: number, _at: Rect, kind: TextKind) {
+    this.edits.push({ value, anchor, caret, kind });
   }
   stop() {
     this.stops++;
@@ -43,12 +43,12 @@ test('a press focuses the field, puts the caret under the pointer and starts the
   const field = new TextField('hello');
   const { ctx, host, run, click } = setup(field);
   run();
-  assert.equal(ctx.textFieldAt(vec2(50, 18)), true);
-  assert.equal(ctx.textFieldAt(vec2(50, 80)), false);
+  assert.equal(ctx.textFieldAt(vec2(50, 18)), 'line');
+  assert.equal(ctx.textFieldAt(vec2(50, 80)), null);
   // The text starts 14 points in; 33 is nearest the boundary after two characters.
   click(14 + 23, 18);
   assert.deepEqual([field.anchor, field.caret], [2, 2]);
-  assert.deepEqual(host.edits.at(-1), { value: 'hello', anchor: 2, caret: 2, password: false });
+  assert.deepEqual(host.edits.at(-1), { value: 'hello', anchor: 2, caret: 2, kind: 'line' });
 });
 
 test('typing in the host changes the text, Enter submits, Escape lets go', () => {
@@ -91,7 +91,7 @@ test('a drag selects, a password shows as dots, and the clear button empties the
   ctx.pointerUp(vec2(14 + 40, 18));
   run();
   assert.deepEqual(field.selection(), [0, 4]);
-  assert.equal(host.edits.at(-1)!.password, true);
+  assert.equal(host.edits.at(-1)!.kind, 'password');
   // The clear button sits 19 points in from the right end.
   click(300 - 19, 18);
   assert.equal(field.text, '');
@@ -102,4 +102,38 @@ test('the caret stops between characters, not inside one', () => {
   const field = new TextField('👍🏽a');
   field.select(1, 3);
   assert.deepEqual([field.anchor, field.caret], [0, 4]);
+});
+
+test('a word is the one the offset is in, or the one just before it', () => {
+  const t = 'hello, big world';
+  assert.deepEqual(wordAt(t, 1), [0, 5]);
+  assert.deepEqual(wordAt(t, 5), [0, 5]);
+  assert.deepEqual(wordAt(t, 8), [7, 10]);
+  assert.deepEqual(wordAt(t, t.length), [11, 16]);
+  assert.deepEqual(wordAt('', 0), [0, 0]);
+  assert.deepEqual(paragraphAt('ab\ncd\nef', 4), [3, 5]);
+  assert.deepEqual(paragraphAt('ab\ncd', 3), [3, 5]);
+});
+
+test('a double press selects a word, a drag goes on by words, and a triple press selects all', () => {
+  const field = new TextField('one two three');
+  const { ctx, run, click } = setup(field);
+  run();
+  // "two" spans 40 to 70 points past the text's start at 14.
+  click(14 + 52, 18);
+  ctx.pointerDown(vec2(14 + 52, 18));
+  run();
+  assert.deepEqual(field.selection(), [4, 7]);
+  ctx.pointerMove(vec2(14 + 95, 18));
+  run();
+  assert.deepEqual([field.anchor, field.caret], [4, 13]);
+  ctx.pointerUp(vec2(14 + 95, 18));
+  run();
+  ctx.pointerDown(vec2(14 + 52, 18));
+  run();
+  ctx.pointerUp(vec2(14 + 52, 18));
+  run();
+  ctx.pointerDown(vec2(14 + 52, 18));
+  run();
+  assert.deepEqual(field.selection(), [0, 13]);
 });
