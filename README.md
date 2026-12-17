@@ -11,8 +11,11 @@ Work in progress, not on npm yet.
 - Three glass materials, regular, clear and thick, and glass that refracts other glass
 - Shapes, text, icons and masks drawn on the GPU between the glass
 - Button, slider, switch, segmented control, tab bar, and a scroll area that glides and rubber-bands like iOS
+- Checkbox, radio buttons, button group, progress bar and link
+- A text field that types through the browser, so the IME, copy and paste and undo work as usual
+- Menus that grow out of their button, popups and tooltips
 - Layers, so windows and popups stack and take input in the right order
-- Keyboard use with Tab, Enter, Space and the arrow keys
+- Keyboard use with Tab, Enter, Space, Escape and the arrow keys
 
 ## Try the demo
 
