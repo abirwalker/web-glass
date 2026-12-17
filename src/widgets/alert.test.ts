@@ -200,3 +200,61 @@ test('stacked alert over an open sheet closes first on Escape and returns focus 
   assert.equal(sheet.open, false);
   assert.equal(access.focus, pageOpenerId, 'focus returned to page opener');
 });
+
+test('Escape dismisses a lone destructive alert without activating it', () => {
+  const { ctx } = makeCtx();
+  const alert = new Alert({
+    title: 'Delete everything?',
+    actions: [{ label: 'Delete', kind: 'destructive' }],
+  });
+  let clock = 0;
+  let picked: number | null = null;
+  const frame = () => {
+    ctx.begin(vec2(800, 600), 1, (clock += 1 / 60));
+    const res = new Ui(ctx, rect(0, 0, 800, 600)).alert(alert);
+    if (res !== null) picked = res;
+    ctx.end();
+  };
+
+  alert.open = true;
+  frame();
+  frame();
+  ctx.keyDown('Escape');
+  frame();
+  assert.equal(alert.open, false);
+  assert.equal(picked, null, 'lone destructive action must not fire on Escape');
+});
+
+test('a long alert message scrolls inside a short viewport while keeping actions inside the card', () => {
+  const { ctx, access } = makeCtx();
+  const longMessage = Array.from({ length: 24 }, (_, i) => `Line ${i + 1} with extra detail to wrap across rows.`).join(' ');
+  const alert = new Alert({
+    title: 'Storage almost full',
+    message: longMessage,
+    actions: [{ label: 'Later', kind: 'cancel' }, { label: 'Manage', kind: 'default' }],
+  });
+  let clock = 0;
+  let picked: number | null = null;
+  const shortScreen = vec2(600, 260);
+  const frame = () => {
+    ctx.begin(shortScreen, 1, (clock += 1 / 60));
+    const res = new Ui(ctx, rect(0, 0, shortScreen.x, shortScreen.y)).alert(alert);
+    if (res !== null) picked = res;
+    ctx.end();
+  };
+
+  alert.open = true;
+  for (let i = 0; i < 90; i++) frame();
+  const dialog = access.nodes.find(n => n.role === 'alertdialog')!;
+  const manage = access.nodes.find(n => n.role === 'button' && n.label === 'Manage')!;
+  assert.ok(manage.rect.max.y <= dialog.rect.max.y, 'action button stays inside alert bounds');
+  assert.ok(alert.scroller.max() > 0, 'long message overflows into its scroll area');
+
+  const c = manage.rect.center();
+  ctx.pointerDown(c);
+  frame();
+  ctx.pointerUp(c);
+  frame();
+  assert.equal(picked, 1, 'action button remains clickable when message scrolls');
+});
+

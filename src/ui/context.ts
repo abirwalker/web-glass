@@ -358,9 +358,11 @@ export class Context {
     if (this.releasedNow || !this.down) this.active = null;
     if (this.focus !== null && !this.focusSeen) this.focus = null;
     const modal = this.frameModal;
+    const popupOrder = ORDERS.indexOf('popup');
     const items = modal === null
       ? this.focusItems
-      : this.focusItems.filter(f => this.compareLayers(f.layer, modal) >= 0);
+      // Keep Tab inside the active modal (and any popup opened from it), excluding floating toasts.
+      : this.focusItems.filter(f => this.compareLayers(f.layer, modal) >= 0 && this.layers[f.layer]!.order <= popupOrder);
     this.focusList = items.map(f => f.id);
     if (modal !== null && (this.focus === null || !this.focusList.includes(this.focus))) {
       if (this.focusByKey && this.focusList.length > 0) {
@@ -383,7 +385,10 @@ export class Context {
     if (this.accessHost) {
       // Read in the order they are seen: a layer in front, such as a menu, after what is under it.
       const rank = new Map(shown.map((l, i) => [l, i]));
-      const visible = modal === null ? this.nodes : this.nodes.filter(n => this.compareLayers(n.layer, modal) >= 0);
+      const visible = modal === null
+        ? this.nodes
+        // Expose the modal stack plus live status announcements from toasts above it.
+        : this.nodes.filter(n => this.compareLayers(n.layer, modal) >= 0 && (this.layers[n.layer]!.order <= popupOrder || n.role === 'status'));
       const nodes = visible.map((n, i) => ({ n, i })).sort((a, b) => (rank.get(a.n.layer) ?? 0) - (rank.get(b.n.layer) ?? 0) || a.i - b.i);
       this.accessHost.update(nodes.map(({ n }) => n), this.focus, this.focusByKey);
     }

@@ -9,6 +9,7 @@ import { lerp, Rect, smoothstep, vec2 } from '../geometry.ts';
 import type { Icon } from '../icon.ts';
 import type { Theme } from '../theme.ts';
 import { Button } from './button.ts';
+import { ScrollArea } from './scroll.ts';
 import { motionTuning } from './thumb.ts';
 
 /** Visual emphasis of an alert action button. */
@@ -66,6 +67,8 @@ export class Alert {
   readonly buttons: readonly Button[];
   /** @internal Key of the glass for backdrop adaptation. */
   readonly key = newKey();
+  /** @internal Scrolls long messages when the alert hits its maximum height. */
+  readonly scroller = new ScrollArea({ fade: 10, padding: { x: 0, y: 0 }, corner: 12 });
   /** @internal Control that had focus or was clicked when the alert opened. */
   opener: { id: string; byKey: boolean } | null = null;
   /** @internal Whether the alert was open on the previous frame. */

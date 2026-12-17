@@ -192,6 +192,14 @@ const toasts = new Toast({ placement: 'top', duration: 3.5 });
 let undoTargets: Rect[] | null = null;
 let undoToastId: number | null = null;
 
+function resetPanels() {
+  // Keep the first pre-reset snapshot if Reset is clicked again while Undo is still pending.
+  if (undoToastId === null || !toasts.has(undoToastId)) undoTargets = panels.map(p => p.target);
+  else toasts.dismiss(undoToastId);
+  for (const panel of panels) panel.target = panel.home;
+  undoToastId = toasts.show('Panels reset', { icon: 'Check', iconColor: Color.GREEN, action: 'Undo' });
+}
+
 // A name on the left and its value on the right, over a control.
 function heading(ui: Ui, name: string, value?: string) {
   ui.horizontal(row => {
@@ -319,11 +327,7 @@ function frame(now: number) {
     if (step !== null) scenes.value = (scenes.value + (step === 0 ? SCENES - 2 : 0)) % SCENES + 1;
     if (r.button(pause)) animate.toggle();
     r.tooltip(`${animate.on ? 'Pause' : 'Play'} the backdrop (M)`);
-    if (r.button(reset)) {
-      undoTargets = panels.map(p => p.target);
-      for (const panel of panels) panel.target = panel.home;
-      undoToastId = toasts.show('Panels reset', { icon: 'Check', iconColor: Color.GREEN, action: 'Undo' });
-    }
+    if (r.button(reset)) resetPanels();
     r.tooltip('Move the panels back to where they started');
     if (r.button(openSheet)) demoSheet.open = true;
     r.tooltip('Open the modal sheet and alert demo');
@@ -352,10 +356,8 @@ function frame(now: number) {
     });
   });
   if (ui.alert(resetAlert) === 1) {
-    undoTargets = panels.map(p => p.target);
-    for (const panel of panels) panel.target = panel.home;
+    resetPanels();
     demoSheet.open = false;
-    undoToastId = toasts.show('Panels reset', { icon: 'Check', iconColor: Color.GREEN, action: 'Undo' });
   }
   const acted = ui.toast(toasts);
   if (acted !== null && acted === undoToastId && undoTargets) {

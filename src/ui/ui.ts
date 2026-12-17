@@ -1219,55 +1219,71 @@ export class Ui {
           role: 'text', label: alert.title,
         });
 
+        const count = alert.buttons.length;
+        const btnH = ctx.theme.controlHeight;
+        const btnGap = count === 2 ? 10 : 8;
+        const actionsH = count === 2 ? btnH : count * btnH + Math.max(count - 1, 0) * btnGap;
+        const bottomPad = 20;
+        const actionsTopGap = 18;
+        // Anchor buttons at the bottom so long messages scroll instead of clipping actions.
+        const actionsY = Math.max(fr.shape.max.y - bottomPad - actionsH, y + 8);
+
+        let messageNaturalH = 0;
         if (alert.message) {
           y += 8;
           const msgStyle: TextStyle = { size: 13 };
           const msgLh = Math.ceil((glyphs?.layout('Hg', msgStyle).height ?? 13) * 1.2);
           const msgMeasure = (s: string) => (glyphs ? glyphs.layout(s, msgStyle).width : s.length * 7);
           const msgLines = wrap(alert.message, innerW, msgMeasure);
-          const msgTop = y;
-          for (const line of msgLines) {
-            const text = alert.message.slice(line.start, line.end).trimEnd();
-            if (glyphs && text) {
-              const l = glyphs.layout(text, msgStyle);
-              p.text(vec2(cx - l.width * 0.5, y + (msgLh - l.height) * 0.5), l, surface.secondaryColor());
+          messageNaturalH = Math.max(msgLines.length * msgLh, msgLh);
+          const availMsgH = Math.max(actionsY - actionsTopGap - y, msgLh);
+          const msgView = Rect.fromMinSize(vec2(fr.shape.min.x + padX, y), vec2(innerW, Math.min(messageNaturalH, availMsgH)));
+          const msgUi = new Ui(ctx, msgView, `${id}/message`, surface);
+          msgUi.spacing = 0;
+          msgUi.clip = fr.shape.shrink(1);
+          alert.scroller.height = msgView.height();
+          msgUi.scroll(alert.scroller, inner => {
+            const topY = inner.maxRect.min.y;
+            for (let n = 0; n < msgLines.length; n++) {
+              const line = msgLines[n]!;
+              const text = alert.message.slice(line.start, line.end).trimEnd();
+              const lineRect = inner.allocate(vec2(innerW, msgLh));
+              if (glyphs && text) {
+                const l = glyphs.layout(text, msgStyle);
+                p.text(vec2(cx - l.width * 0.5, lineRect.min.y + (msgLh - l.height) * 0.5), l, surface.secondaryColor());
+              }
             }
-            y += msgLh;
-          }
-          ctx.describe(`${id}/message`, Rect.fromMinSize(vec2(fr.shape.min.x + padX, msgTop), vec2(innerW, Math.max(y - msgTop, msgLh))), {
-            role: 'text', label: alert.message,
+            ctx.describe(`${id}/message`, Rect.fromMinSize(vec2(fr.shape.min.x + padX, topY), vec2(innerW, messageNaturalH)), {
+              role: 'text', label: alert.message,
+            });
           });
+          y += messageNaturalH;
         }
 
-        y += 20;
-        const btnH = ctx.theme.controlHeight;
-        const btnUi = new Ui(ctx, Rect.fromMinSize(vec2(fr.shape.min.x + padX, y), vec2(innerW, btnH)), `${id}/actions`, surface);
+        const btnUi = new Ui(ctx, Rect.fromMinSize(vec2(fr.shape.min.x + padX, actionsY), vec2(innerW, actionsH)), `${id}/actions`, surface);
         btnUi.clip = fr.shape.shrink(1);
-        const count = alert.buttons.length;
         if (count === 2) {
-          const gap = 10;
-          const w = (innerW - gap) * 0.5;
+          const w = (innerW - btnGap) * 0.5;
           for (let i = 0; i < 2; i++) {
-            const box = Rect.fromMinSize(vec2(fr.shape.min.x + padX + i * (w + gap), y), vec2(w, btnH)).snap(ctx.pixelsPerPoint);
+            const box = Rect.fromMinSize(vec2(fr.shape.min.x + padX + i * (w + btnGap), actionsY), vec2(w, btnH)).snap(ctx.pixelsPerPoint);
             if (btnUi.drawButton(alert.buttons[i]!, 1, undefined, box).clicked) {
               chosen = i;
               alert.open = false;
             }
           }
-          y += btnH;
         } else {
-          const gap = 8;
+          let by = actionsY;
           for (let i = 0; i < count; i++) {
-            const box = Rect.fromMinSize(vec2(fr.shape.min.x + padX, y), vec2(innerW, btnH)).snap(ctx.pixelsPerPoint);
+            const box = Rect.fromMinSize(vec2(fr.shape.min.x + padX, by), vec2(innerW, btnH)).snap(ctx.pixelsPerPoint);
             if (btnUi.drawButton(alert.buttons[i]!, 1, undefined, box).clicked) {
               chosen = i;
               alert.open = false;
             }
-            y += btnH + (i < count - 1 ? gap : 0);
+            by += btnH + (i < count - 1 ? btnGap : 0);
           }
         }
 
-        const totalH = (y - fr.shape.min.y) + 20;
+        const totalH = (y - fr.shape.min.y) + actionsTopGap + actionsH + bottomPad;
         if (alert.open && alert.measure(totalH)) ctx.requestRepaint();
       };
 
@@ -1280,7 +1296,8 @@ export class Ui {
       if (alert.open && alert.escapeCancels && alert.settled() && ctx.isTopModal(layer) && ctx.takeKey('Escape')) {
         const cancel = alert.actions.findIndex(a => a.kind === 'cancel');
         if (cancel >= 0) chosen = cancel;
-        else if (alert.actions.length === 1) chosen = 0;
+        // Never activate a lone destructive action on Escape; dismiss without choosing it.
+        else if (alert.actions.length === 1 && alert.actions[0]!.kind !== 'destructive') chosen = 0;
         alert.open = false;
         closedByKey = true;
       }
@@ -1393,7 +1410,8 @@ export class Ui {
             if (actionUi.lastResponse()?.hovered) childHovered = true;
           }
 
-          toast.setHovered(item.id, Boolean(pill?.hovered) || childHovered);
+          // Re-run on hover changes so leaving a paused toast immediately schedules its wake.
+          if (toast.setHovered(item.id, Boolean(pill?.hovered) || childHovered)) ctx.requestRepaint();
           p.clip = Rect.EVERYTHING;
           p.opacity = 1;
         };

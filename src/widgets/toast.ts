@@ -145,10 +145,17 @@ export class Toast {
     return n;
   }
 
-  /** @internal Updates whether the pointer is over toast `id`, pausing its auto-dismiss timer. */
-  setHovered(id: number, hovered: boolean) {
+  /** Whether toast `id` is still open (not yet dismissed). */
+  has(id: number): boolean {
+    return this.entries.some(e => e.id === id && e.open);
+  }
+
+  /** @internal Updates whether the pointer is over toast `id`. Returns `true` when hover changed. */
+  setHovered(id: number, hovered: boolean): boolean {
     const e = this.entries.find(item => item.id === id);
-    if (e) e.hovered = hovered;
+    if (!e || e.hovered === hovered) return false;
+    e.hovered = hovered;
+    return true;
   }
 
   /** @internal Takes the measured pill size of toast `id`. Returns `true` when it changed. */

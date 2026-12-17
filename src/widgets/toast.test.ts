@@ -87,6 +87,9 @@ test('hovering a toast pauses its auto-dismiss timer until the pointer leaves', 
   // Move pointer away and let the remaining time elapse.
   ctx.pointerMove(vec2(5, 5));
   step();
+  assert.equal(ctx.wantsRepaint(), true, 'leaving a hovered toast requests a frame to schedule its wake');
+  step();
+  assert.ok(ctx.nextRepaint() < Infinity, 'schedules wake after leaving hovered toast');
   step(2);
   assert.equal(toast.count(), 0, 'dismisses after pointer leaves');
 });
@@ -129,6 +132,37 @@ test('a toast does not steal focus, announces with status role, and stays readab
   frame();
   assert.ok(access.nodes.some(n => n.role === 'dialog' && n.label === 'Settings'));
   assert.ok(access.nodes.some(n => n.role === 'status' && n.label === 'Copied link'));
+});
+
+test('a toast action button does not enter Tab order while a modal is open', () => {
+  const { ctx, access } = makeCtx();
+  const sheet = new Sheet({ title: 'Edit', closeButton: false });
+  const modalBtn = new Button('Apply');
+  const toast = new Toast({ duration: 5 });
+  let clock = 0;
+  const frame = () => {
+    ctx.begin(vec2(800, 600), 1, (clock += 1 / 60));
+    const ui = new Ui(ctx, rect(20, 20, 300, 400));
+    ui.sheet(sheet, s => {
+      s.button(modalBtn);
+    });
+    ui.toast(toast);
+    ctx.end();
+  };
+
+  sheet.open = true;
+  toast.show('Panels reset', { action: 'Undo' });
+  frame();
+  assert.ok(access.nodes.some(n => n.role === 'status' && n.label === 'Panels reset'), 'status announcement remains readable');
+  assert.ok(!access.nodes.some(n => n.role === 'button' && n.label === 'Undo'), 'toast button stays out of modal screen reader tree');
+
+  const applyId = access.nodes.find(n => n.label === 'Apply')!.id;
+  ctx.keyDown('Tab');
+  frame();
+  assert.equal(access.focus, applyId);
+  ctx.keyDown('Tab');
+  frame();
+  assert.equal(access.focus, applyId, 'Tab wraps inside modal and never jumps to the toast Undo button');
 });
 
 test('clicking a toast action returns its id and dismisses it; maxVisible dismisses older toasts', () => {
