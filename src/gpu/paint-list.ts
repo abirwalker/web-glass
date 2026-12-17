@@ -38,10 +38,11 @@ export interface Probe {
 /** The shape kinds of the shader. */
 export const ShapeKind = { RRECT: 0, GLYPH: 1, SPRITE: 2, IMAGE: 3, ARC: 4, LINE: 5 } as const;
 
-/** One drawing command: shape or glass `index`. */
+/** One drawing command: shape or glass `index`, on `layer`. */
 export interface Command {
   readonly glass: boolean;
   readonly index: number;
+  readonly layer: number;
 }
 
 export class PaintList {
@@ -55,6 +56,8 @@ export class PaintList {
   opacity = 1;
   /** The mask applied to everything added, from {@link PaintList.addMask}. 0 is none. */
   mask = 0;
+  /** The layer everything added goes to. See {@link PaintList.order}. */
+  layer = 0;
   /** Where {@link PaintList.text} gets its glyphs. The renderer's atlas, usually. */
   glyphs: GlyphSource | null = null;
   private maskData = new ArrayBuffer(MASK_WORDS * 4 * 8);
@@ -65,6 +68,7 @@ export class PaintList {
   /** Shapes added since {@link PaintList.begin}. */
   shapeCount = 0;
   private readonly cmds: Command[] = [];
+  private ranks: number[] | null = null;
 
   /** Starts a frame drawn with `settings`. */
   begin(settings: GlassSettings) {
@@ -75,6 +79,8 @@ export class PaintList {
     this.clip = Rect.EVERYTHING;
     this.opacity = 1;
     this.mask = 0;
+    this.layer = 0;
+    this.ranks = null;
     this.maskCount = 0;
     this.probeList = [];
   }
@@ -84,9 +90,22 @@ export class PaintList {
     return this.probeList;
   }
 
-  /** The commands in the order they were added. */
+  /**
+   * Draws the layers in `layers` from first to last, bottom to top. Commands keep the order they
+   * were added in within a layer.
+   */
+  order(layers: readonly number[]) {
+    this.ranks = [];
+    layers.forEach((layer, rank) => (this.ranks![layer] = rank));
+  }
+
+  /** The commands in drawing order: by layer once {@link PaintList.order} was called, else as added. */
   commands(): readonly Command[] {
-    return this.cmds;
+    const ranks = this.ranks;
+    if (!ranks) return this.cmds;
+    const rank = (c: Command) => ranks[c.layer] ?? -1;
+    // Array.prototype.sort is stable, so each layer keeps its own order.
+    return this.cmds.slice().sort((a, b) => rank(a) - rank(b));
   }
   /** The packed shapes, `shapeCount` of them. */
   shapes(): Float32Array {
@@ -247,7 +266,7 @@ export class PaintList {
     const before = this.glass.glassCount;
     this.glass.add(g, this.settings, this.opacity, this.clip, this.mask);
     if (this.glass.glassCount === before) return;
-    this.cmds.push({ glass: true, index: before });
+    this.cmds.push({ glass: true, index: before, layer: this.layer });
     const first = g.shapes[0];
     if (g.statKey !== null && first) {
       const s = this.settings.ppp;
@@ -296,7 +315,7 @@ export class PaintList {
     u[at + SHAPE_INST_FIELD.mask] = this.mask;
     f[at + SHAPE_INST_FIELD.power] = s.power;
     f[at + SHAPE_INST_FIELD.power + 1] = 0;
-    this.cmds.push({ glass: false, index: this.shapeCount });
+    this.cmds.push({ glass: false, index: this.shapeCount, layer: this.layer });
     this.shapeCount++;
   }
 }

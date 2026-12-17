@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { Color } from '../color.ts';
 import { rect, vec2 } from '../geometry.ts';
 import { Context, type Response } from './context.ts';
 
@@ -125,4 +126,57 @@ test('a finger drags the scroll area over a control below it, but not one inside
   ctx.pointerUp(vec2(200, 200));
   ctx.wheel(vec2(0, 50), vec2(20, 20));
   assert.equal(run().scroll.wheel.y, 50, 'the wheel over a control inside still scrolls');
+});
+
+test('a higher layer takes the pointer, wherever it was registered, and a press raises a window', () => {
+  const ctx = new Context();
+  // Popup first in the code, content after it; then two windows over the same spot.
+  const run = (order: 'popup' | 'window') => {
+    ctx.begin(vec2(800, 600), 1, (clock += 1 / 60));
+    const top = ctx.withLayer(ctx.layer('top', order), () => ctx.interact('top', A, 'click'));
+    const below = ctx.interact('below', A, 'click');
+    ctx.end();
+    return { top, below };
+  };
+  run('popup');
+  ctx.pointerMove(vec2(10, 10));
+  const r = run('popup');
+  assert.deepEqual([r.top.hovered, r.below.hovered], [true, false]);
+
+  const windows = () => {
+    ctx.begin(vec2(800, 600), 1, (clock += 1 / 60));
+    const w1 = ctx.withLayer(ctx.layer('w1', 'window'), () => ctx.interact('w1', A, 'click'));
+    const w2 = ctx.withLayer(ctx.layer('w2', 'window'), () => ctx.interact('w2', B, 'click'));
+    ctx.end();
+    return { w1, w2 };
+  };
+  windows();
+  ctx.pointerMove(vec2(70, 10));
+  assert.equal(windows().w2.hovered, true, 'w2 shown last is on top');
+  ctx.pointerDown(vec2(20, 10));
+  ctx.pointerUp(vec2(20, 10));
+  windows();
+  ctx.pointerMove(vec2(70, 10));
+  const after = windows();
+  assert.deepEqual([after.w1.hovered, after.w2.hovered], [true, false], 'the pressed window came up');
+});
+
+test('layers draw in order, and a scroll area under a higher layer gets no wheel', () => {
+  const ctx = new Context();
+  const run = () => {
+    ctx.begin(vec2(800, 600), 1, (clock += 1 / 60));
+    ctx.withLayer(ctx.layer('menu', 'popup'), () => {
+      ctx.interact('menu', A, 'hover');
+      ctx.paint.fill(A, 0, Color.WHITE);
+    });
+    const wheel = ctx.scrollArea('list', A).wheel;
+    ctx.paint.fill(B, 0, Color.BLACK);
+    ctx.end();
+    return wheel;
+  };
+  run();
+  ctx.wheel(vec2(0, 40), vec2(10, 10));
+  assert.equal(run().y, 0);
+  const order = ctx.paint.commands().map(c => c.index);
+  assert.deepEqual(order, [1, 0], 'content first, the popup on top');
 });

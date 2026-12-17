@@ -3,9 +3,10 @@
  *
  * Feed it input with the event methods (see {@link listen} for a canvas), then each frame call
  * {@link Context.begin}, lay out and draw controls through a {@link Ui}, and call
- * {@link Context.end}. Controls are hit tested against where they were in the last frame, and the
- * one registered last wins, so registering in drawing order puts what is on top first. rust-glass
- * also has layers that raise a clicked window; here drawing order is call order.
+ * {@link Context.end}. Controls are hit tested against where they were in the last frame. What
+ * is drawn goes to a layer: layers stack by {@link Order}, and within one order the layer pressed
+ * or shown last is on top. Within a layer the control registered last wins, so registering in
+ * drawing order puts what is on top first.
  */
 import { Adapter } from '../adapt.ts';
 import { Rect, Vec2 } from '../geometry.ts';
@@ -15,6 +16,13 @@ import { Theme } from '../theme.ts';
 
 /** What a control responds to. `click` and `drag` click on a release over it; `press` on the press itself. */
 export type Sense = 'hover' | 'click' | 'press' | 'drag';
+
+/**
+ * Where a layer sits in the stack, bottom to top. Later orders draw on top and get input first.
+ * Within one order, the layer pressed or shown last is on top.
+ */
+export type Order = 'background' | 'content' | 'bar' | 'window' | 'modal' | 'popup' | 'toast' | 'tooltip';
+const ORDERS: readonly Order[] = ['background', 'content', 'bar', 'window', 'modal', 'popup', 'toast', 'tooltip'];
 
 export type Key = 'Tab' | 'Enter' | 'Space' | 'Escape' | 'ArrowLeft' | 'ArrowRight' | 'ArrowUp' | 'ArrowDown';
 
@@ -55,8 +63,16 @@ interface Hit {
   readonly id: string;
   readonly rect: Rect;
   readonly sense: Sense;
+  readonly layer: number;
   /** Registered by {@link Context.scrollArea}: takes the wheel, not the pointer. */
   readonly scroll?: boolean;
+}
+
+interface Layer {
+  readonly id: string;
+  order: number;
+  z: number;
+  used: number;
 }
 
 export class Context {
@@ -70,6 +86,7 @@ export class Context {
   pixelsPerPoint = 1;
   screen = Rect.NOTHING;
   private time: number | null = null;
+  private frameNo = 0;
   private repaint = false;
 
   // Input, as it stood at the last begin.
@@ -85,6 +102,9 @@ export class Context {
   // Input since the last begin.
   private queued: Event[] = [];
 
+  private layers: Layer[] = [];
+  private zTop = 0;
+  private current = 0;
   private hits: Hit[] = [];
   private prevHits: Hit[] = [];
   private hovered: string | null = null;
@@ -140,6 +160,7 @@ export class Context {
     this.time = time;
     this.pixelsPerPoint = ppp;
     this.screen = Rect.fromMinSize(Vec2.ZERO, size);
+    this.frameNo++;
     this.repaint = false;
     if (this.repaintAt <= time) this.repaintAt = Infinity;
     this.applyInput();
@@ -152,29 +173,35 @@ export class Context {
     this.hovered = null;
     this.scrollTarget = null;
     const p = this.pointerAt;
-    let fingerScroll = false;
     if (p) {
-      // The last control registered under the pointer is the one drawn on top. The wheel goes to
-      // the innermost scroll area under it.
-      for (let i = this.prevHits.length - 1; i >= 0; i--) {
-        const h = this.prevHits[i]!;
+      // The topmost control under the pointer, and the topmost scroll area: of the highest layer,
+      // then registered last, which is drawn on top and is the innermost.
+      let top = -1;
+      let area = -1;
+      const hits = this.prevHits;
+      for (let i = 0; i < hits.length; i++) {
+        const h = hits[i]!;
         if (!h.rect.contains(p)) continue;
         if (h.scroll) {
-          if (this.scrollTarget === null) {
-            this.scrollTarget = h.id;
-            // A finger drags the scroll area unless it landed on a control inside it.
-            if (this.pressedNow && this.touch && this.hovered === null) {
-              this.active = h.id;
-              fingerScroll = true;
-            }
-          }
-          continue;
-        }
-        if (this.hovered !== null) continue;
-        this.hovered = h.id;
-        // Below a scroll area that a finger took, the control under it stays hovered but not pressed.
-        if (this.pressedNow && h.sense !== 'hover' && !fingerScroll) this.active = h.id;
+          if (area < 0 || this.compareLayers(h.layer, hits[area]!.layer) >= 0) area = i;
+        } else if (top < 0 || this.compareLayers(h.layer, hits[top]!.layer) >= 0) top = i;
       }
+      const control = hits[top];
+      const scroll = hits[area];
+      // A scroll area under another layer does not scroll.
+      if (scroll && (!control || this.compareLayers(scroll.layer, control.layer) >= 0)) this.scrollTarget = scroll.id;
+      // A finger drags the scroll area unless it landed on a control drawn over it. The control
+      // under it then stays hovered but not pressed.
+      const layerCmp = scroll && control ? this.compareLayers(scroll.layer, control.layer) : 0;
+      const fingerScroll = !!scroll && this.pressedNow && this.touch && (!control || layerCmp > 0 || (layerCmp === 0 && area > top));
+      if (fingerScroll) this.active = scroll!.id;
+      if (control) {
+        this.hovered = control.id;
+        if (this.pressedNow && control.sense !== 'hover' && !fingerScroll) this.active = control.id;
+      }
+      // A press raises the layer it lands on above the others of its order.
+      const pressed = fingerScroll ? scroll : control ?? scroll;
+      if (this.pressedNow && pressed) this.layers[pressed.layer]!.z = ++this.zTop;
     }
     if (this.pressedNow) {
       this.focusByKey = false;
@@ -188,19 +215,57 @@ export class Context {
     }
     this.focusList = [];
     this.focusSeen = false;
+    this.current = this.layer('content', 'content');
+    this.paint.layer = this.current;
   }
 
-  /** Ends the frame. */
+  /** Ends the frame, and puts what was drawn in layer order. */
   end() {
     if (this.releasedNow || !this.down) this.active = null;
     if (this.focus !== null && !this.focusSeen) this.focus = null;
     if (this.queued.length) this.repaint = true;
+    const shown = [...this.layers.keys()].filter(i => this.layers[i]!.used === this.frameNo);
+    shown.sort((a, b) => this.compareLayers(a, b) || a - b);
+    this.paint.order(shown);
+  }
+
+  /** Returns the number of the layer `id` at `order`, made on first use. */
+  layer(id: string, order: Order): number {
+    let i = this.layers.findIndex(l => l.id === id);
+    if (i < 0) {
+      i = this.layers.length;
+      this.layers.push({ id, order: 0, z: 0, used: 0 });
+    }
+    const l = this.layers[i]!;
+    // A layer that shows again goes to the front of its order.
+    if (l.used + 1 < this.frameNo) l.z = ++this.zTop;
+    l.order = ORDERS.indexOf(order);
+    l.used = this.frameNo;
+    return i;
+  }
+
+  /** Runs `f` with everything it registers and draws on `layer`. */
+  withLayer<R>(layer: number, f: () => R): R {
+    const [oldLayer, oldPaint] = [this.current, this.paint.layer];
+    this.current = layer;
+    this.paint.layer = layer;
+    try {
+      return f();
+    } finally {
+      this.current = oldLayer;
+      this.paint.layer = oldPaint;
+    }
+  }
+
+  /** Whether the pointer went down this frame outside `rect`, as a click that closes a popup. */
+  pressedOutside(rect: Rect): boolean {
+    return this.pressedNow && !!this.pointerAt && !rect.contains(this.pointerAt);
   }
 
   /** Registers `rect` as control `id` for this frame and returns how it was used. */
   interact(id: string, rect: Rect, sense: Sense, clip: Rect = Rect.EVERYTHING): Response {
     const visible = rect.intersect(clip);
-    if (visible.width() > 0 && visible.height() > 0) this.hits.push({ id, rect: visible, sense });
+    if (visible.width() > 0 && visible.height() > 0) this.hits.push({ id, rect: visible, sense, layer: this.current });
     const hovered = this.hovered === id && (this.active === null || this.active === id);
     const held = this.active === id && (this.down || this.releasedNow);
     const focused = this.focus === id;
@@ -229,7 +294,7 @@ export class Context {
    */
   scrollArea(id: string, rect: Rect, clip: Rect = Rect.EVERYTHING): ScrollInput {
     const visible = rect.intersect(clip);
-    if (visible.width() > 0 && visible.height() > 0) this.hits.push({ id, rect: visible, sense: 'drag', scroll: true });
+    if (visible.width() > 0 && visible.height() > 0) this.hits.push({ id, rect: visible, sense: 'drag', scroll: true, layer: this.current });
     const held = this.active === id && (this.down || this.releasedNow);
     return {
       wheel: this.scrollTarget === id ? this.wheelDelta : Vec2.ZERO,
@@ -311,6 +376,13 @@ export class Context {
       this.repaint = true;
       this.sizes.set(id, size);
     }
+  }
+
+  // Negative when layer `a` is below layer `b`.
+  private compareLayers(a: number, b: number): number {
+    const la = this.layers[a]!;
+    const lb = this.layers[b]!;
+    return la.order - lb.order || la.z - lb.z;
   }
 
   private moveFocus(direction: 1 | -1) {
