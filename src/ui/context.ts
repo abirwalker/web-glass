@@ -115,6 +115,8 @@ export class Context {
   textHost: TextHost | null = null;
   /** Where screen readers read the controls. Set by {@link listen}; without one, controls describe nothing. */
   accessHost: AccessHost | null = null;
+  /** Called as input arrives, so a loop that sleeps while nothing changes draws again. {@link runFrames} sets it. */
+  wake: (() => void) | null = null;
   /** Seconds since the last frame, at most 1/24 so a long pause is not one huge step. */
   dt = 1 / 60;
   pixelsPerPoint = 1;
@@ -173,37 +175,42 @@ export class Context {
   }
 
   pointerMove(p: Vec2) {
-    this.queued.push({ kind: 'move', p });
+    this.push({ kind: 'move', p });
   }
   /** The pointer went down at `p`; `touch` for a finger, which can drag a scroll area. */
   pointerDown(p: Vec2, touch = false) {
-    this.queued.push({ kind: 'down', p, touch });
+    this.push({ kind: 'down', p, touch });
   }
   /** A wheel or trackpad scrolled by `delta` points, positive towards the end, with the pointer at `p`. */
   wheel(delta: Vec2, p: Vec2) {
-    this.queued.push({ kind: 'wheel', delta, p });
+    this.push({ kind: 'wheel', delta, p });
   }
   pointerUp(p: Vec2) {
-    this.queued.push({ kind: 'up', p });
+    this.push({ kind: 'up', p });
   }
   /** The pointer was taken away, by the system or by leaving the window: lets go without clicking. */
   pointerCancel() {
-    this.queued.push({ kind: 'cancel' });
+    this.push({ kind: 'cancel' });
   }
   /** The text host's value or selection changed: the selection runs from `anchor` to `caret`. */
   textInput(value: string, anchor: number, caret: number) {
-    this.queued.push({ kind: 'text', value, anchor, caret });
+    this.push({ kind: 'text', value, anchor, caret });
   }
   /** The text host lost focus to something outside the window's controls. */
   textBlur() {
-    this.queued.push({ kind: 'textBlur' });
+    this.push({ kind: 'textBlur' });
   }
   /** A key was pressed. Returns `true` when the context handles that key, so the page can prevent its default. */
   keyDown(key: string, shift = false): boolean {
     const k = KEYS[key];
     if (!k) return false;
-    this.queued.push({ kind: 'key', key: k, shift });
+    this.push({ kind: 'key', key: k, shift });
     return true;
+  }
+
+  private push(e: Event) {
+    this.queued.push(e);
+    this.wake?.();
   }
 
   /** Starts a frame at `time` seconds for a window `size` points large. */
@@ -285,7 +292,7 @@ export class Context {
   }
   /** A screen reader acted on control `id`. The control sees it in the next frame. */
   accessAction(id: string, action: AccessAction) {
-    this.queued.push({ kind: 'access', id, action });
+    this.push({ kind: 'access', id, action });
   }
   /** Takes a screen reader's click on `id`, for a part of a control that is not registered itself, such as a tab. */
   takeAccessClick(id: string): boolean {

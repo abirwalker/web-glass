@@ -17,6 +17,7 @@ export { DEFAULT_GLASS_TINT, Surface, Theme } from './theme.ts';
 export type { AccessAction, AccessHost, AccessInfo, AccessNode, Role } from './ui/access.ts';
 export { Context, type Key, type Order, type Response, type ScrollInput, type Sense, type TextHost, type TextInput, type TextKind } from './ui/context.ts';
 export { listen } from './ui/dom.ts';
+export { runFrames, type FrameLoop } from './ui/loop.ts';
 export { Ui, type Align, type MenuItemOptions } from './ui/ui.ts';
 export { Button, type ButtonKind, type ButtonOptions, type ButtonSize } from './widgets/button.ts';
 export { ButtonGroup, type ButtonGroupItem } from './widgets/button-group.ts';

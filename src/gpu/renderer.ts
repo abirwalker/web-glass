@@ -126,6 +126,8 @@ export class Renderer {
   private statsGroup: GPUBindGroup | null = null;
   private readonly readbacks: { buffer: GPUBuffer; busy: boolean; keys: number[] }[];
   private measured: Stat[] = [];
+  /** Called when measurements arrive, after the frame that took them. {@link runFrames} sets it. */
+  onMeasured: (() => void) | null = null;
 
   /** Asks the browser for a GPU and sets up `canvas` for it. Throws where WebGPU is missing. */
   static async create(canvas: HTMLCanvasElement): Promise<Renderer> {
@@ -339,6 +341,7 @@ export class Renderer {
       keys.forEach((key, i) => this.measured.push([key, v[i * 2]!, v[i * 2 + 1]!]));
       slot.buffer.unmap();
       slot.busy = false;
+      this.onMeasured?.();
     }, () => {
       // The device was lost or destroyed; the measurement is simply skipped.
       slot.busy = false;
