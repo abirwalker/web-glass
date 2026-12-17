@@ -10,7 +10,7 @@ import type { Rect } from '../geometry.ts';
 export type Role =
   | 'button' | 'link' | 'checkbox' | 'radio' | 'switch' | 'spinbutton' | 'slider' | 'tab' | 'menuitem' | 'menuitemcheckbox'
   | 'textbox' | 'progressbar' | 'text' | 'img' | 'dialog' | 'alertdialog' | 'status' | 'radiogroup' | 'tablist'
-  | 'combobox' | 'listbox' | 'option' | 'menu';
+  | 'combobox' | 'listbox' | 'option' | 'menu' | 'table' | 'row' | 'columnheader' | 'cell';
 
 export interface AccessInfo {
   readonly role: Role;

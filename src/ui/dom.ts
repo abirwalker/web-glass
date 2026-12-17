@@ -236,7 +236,8 @@ class AccessMirror implements AccessHost {
       input.tabIndex = -1;
       input.addEventListener('input', () => ctx.accessAction(id, { kind: 'set', value: Number(input.value) }));
       el = input;
-    } else if (n.role === 'text' || n.role === 'progressbar' || n.role === 'img' || n.role === 'dialog' || n.role === 'alertdialog' || n.role === 'status' || n.role === 'radiogroup' || n.role === 'tablist' || n.role === 'listbox' || n.role === 'menu') {
+    } else if (n.role === 'text' || n.role === 'progressbar' || n.role === 'img' || n.role === 'dialog' || n.role === 'alertdialog' || n.role === 'status' || n.role === 'radiogroup' || n.role === 'tablist' || n.role === 'listbox' || n.role === 'menu'
+      || n.role === 'table' || n.role === 'row' || n.role === 'columnheader' || n.role === 'cell') {
       el = document.createElement('div');
     } else {
       el = document.createElement(n.role === 'textbox' || n.role === 'option' ? 'div' : 'button');
@@ -279,7 +280,7 @@ class AccessMirror implements AccessHost {
       return;
     }
     const dialog = n.role === 'dialog' || n.role === 'alertdialog';
-    const group = n.role === 'radiogroup' || n.role === 'tablist' || n.role === 'listbox' || n.role === 'menu';
+    const group = n.role === 'radiogroup' || n.role === 'tablist' || n.role === 'listbox' || n.role === 'menu' || n.role === 'table' || n.role === 'row';
     const combobox = n.role === 'combobox';
     const text = n.role === 'textbox' ? (n.text ?? '')
       : combobox ? (n.valueText ?? n.label)

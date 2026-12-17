@@ -1107,6 +1107,59 @@ export class Ui {
     });
   }
 
+  /**
+   * Adds a table: `header` names the columns, which share the width equally, and each of `rows`
+   * holds one text per column. A row under the pointer lights up. Name it with {@link name}.
+   */
+  table(header: readonly string[], rows: readonly (readonly string[])[]) {
+    const ctx = this.ctx;
+    const p = ctx.paint;
+    const id = this.nextId();
+    const name = this.pendingName;
+    this.pendingName = null;
+    const total = this.availableWidth();
+    const column = total / Math.max(header.length, 1);
+    const text = this.surface.textColor();
+    const quiet = this.surface.secondaryColor();
+    const separator = this.surface.separatorColor();
+    const rowIds: string[] = [];
+    let area = Rect.NOTHING;
+    const spacing = this.spacing;
+    this.spacing = 0;
+    const line = (cells: readonly string[], i: number) => {
+      const head = i < 0;
+      const rect = this.allocate(vec2(total, head ? 28 : 34));
+      const rowId = `${id}/${head ? 'head' : `row${i}`}`;
+      area = area.union(rect);
+      const hovered = !head && this.interact(rowId, rect, 'hover').hovered;
+      const lit = ctx.animate(`${rowId}/hover`, hovered ? 1 : 0, Tuning.SNAP);
+      if (lit > 0.002) p.fill(rect.expand2(vec2(8, 0)), Corner.radius(8), this.surface.fillColor().fade(lit * 0.8));
+      const style = head ? { size: 12, weight: 600 } : { size: ctx.theme.bodySize };
+      const cellIds: string[] = [];
+      const clip = p.clip;
+      cells.forEach((cell, k) => {
+        const box = Rect.fromMinSize(vec2(rect.min.x + column * k, rect.min.y), vec2(column, rect.height()));
+        // A long cell is cut at its column rather than running into the next one.
+        p.clip = clip.intersect(new Rect(box.min, vec2(box.max.x - 8, box.max.y)));
+        if (p.glyphs) {
+          const l = p.glyphs.layout(cell, style);
+          p.text(vec2(box.min.x, rect.center().y - l.height / 2), l, head ? quiet : text);
+        }
+        const cellId = `${rowId}/${k}`;
+        ctx.describe(cellId, box, { role: head ? 'columnheader' : 'cell', label: cell });
+        cellIds.push(cellId);
+      });
+      p.clip = clip;
+      p.fill(new Rect(vec2(rect.min.x, rect.max.y - 0.5), vec2(rect.max.x, rect.max.y + 0.5)), Corner.radius(0), separator);
+      ctx.describe(rowId, rect, { role: 'row', label: '', owns: cellIds });
+      rowIds.push(rowId);
+    };
+    line(header, -1);
+    rows.forEach((cells, i) => line(cells, i));
+    this.spacing = spacing;
+    ctx.describe(`${id}/table`, area, { role: 'table', label: name ?? '', owns: rowIds });
+  }
+
   /** Groups a heading and its content on a single surface. */
   section<R>(title: string, content: (ui: Ui) => R): R {
     const id = this.nextId();
