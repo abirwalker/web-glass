@@ -51,6 +51,17 @@ const RETURN = 9;
 // Velocity from the finger's last stretch of movement, so the flick, not the whole drag, counts.
 const SAMPLE_WINDOW = 0.1;
 
+export interface ScrollOptions {
+  /** Height of the area in points. Without one it fills the rest of its column. */
+  height?: number;
+  /** Points over which content fades out at the top and bottom edges once it can scroll there. */
+  fade?: number;
+  /** Room between the area's edges and its content, in points: `x` on the sides, `y` at the top and bottom. */
+  padding?: { x: number; y: number };
+  /** Corner radius of what the area sits in, so the scroll bar stays clear of a rounded corner. */
+  corner?: number;
+}
+
 export class ScrollArea {
   /** Height of the area in points. Without one it fills the rest of its column. */
   height: number | undefined;
@@ -77,7 +88,7 @@ export class ScrollArea {
   private readonly wideSpring = new Spring(0);
   private lastMove = -Infinity;
 
-  constructor(options: { height?: number; fade?: number; padding?: { x: number; y: number }; corner?: number } = {}) {
+  constructor(options: ScrollOptions = {}) {
     this.height = options.height;
     this.fade = options.fade ?? 0;
     this.padding = options.padding ?? { x: 0, y: 0 };
