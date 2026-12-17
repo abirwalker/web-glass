@@ -1,27 +1,11 @@
 // Glass on WebGPU over a moving 2D canvas backdrop: two glass panels to drag, one of controls
 // whose thumbs lift into lenses and one of text to type, a row of glass buttons with a menu and
 // tooltips, a tab bar whose selection flows like a drop, a clear circle and two drops that fuse.
-import { newKey } from '../src/adapt.ts';
-import { SpringRect, Tuning } from '../src/animation.ts';
-import { Rect, rect, vec2, Vec2 } from '../src/geometry.ts';
-import { Corner, Glass, glassShape, Material } from '../src/material.ts';
-import { Renderer } from '../src/gpu/renderer.ts';
-import { ICONS, type Icon } from '../src/icon.ts';
-import { Surface, Theme } from '../src/theme.ts';
-import { Context } from '../src/ui/context.ts';
-import { listen } from '../src/ui/dom.ts';
-import { Ui } from '../src/ui/ui.ts';
-import { Button } from '../src/widgets/button.ts';
-import { ButtonGroup } from '../src/widgets/button-group.ts';
-import { Checkbox, RadioGroup } from '../src/widgets/checkbox.ts';
-import { Popup } from '../src/widgets/popup.ts';
-import { ScrollArea } from '../src/widgets/scroll.ts';
-import { Segmented } from '../src/widgets/segmented.ts';
-import { Slider } from '../src/widgets/slider.ts';
-import { Switch } from '../src/widgets/switch.ts';
-import { TabBar } from '../src/widgets/tab-bar.ts';
-import { TextArea } from '../src/widgets/text-area.ts';
-import { TextField } from '../src/widgets/text-field.ts';
+import {
+  Button, ButtonGroup, Checkbox, Context, Corner, Glass, glassShape, ICONS, listen, Material, newKey, Popup, RadioGroup, Rect, rect,
+  Renderer, ScrollArea, Segmented, Slider, SpringRect, Surface, Switch, TabBar, TextArea, TextField, Theme, Tuning, Ui, Vec2, vec2,
+  type Icon,
+} from '../src/index.ts';
 
 const canvas = document.querySelector<HTMLCanvasElement>('#glass')!;
 const backdrop = document.createElement('canvas');
