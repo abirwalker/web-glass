@@ -12,6 +12,7 @@ Work in progress. It builds as an npm package, but it isn't published yet.
 - Shapes, text, icons and masks drawn on the GPU between the glass
 - Button, slider, switch, segmented control, tab bar, and a scroll area that glides and rubber-bands like iOS
 - Checkbox, radio buttons, button group, progress bar and link
+- A select dropdown, a stepper, and a color picker
 - A text field, and a text area that wraps its lines and grows. Both type through the browser, so the IME, copy and paste and undo work as usual
 - Pictures, drawn under the glass or inside it
 - Menus that grow out of their button, popups and tooltips
