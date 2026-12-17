@@ -4,7 +4,7 @@ Liquid Glass UI for the web, rendered in real time on WebGPU.
 
 Panels, buttons, sliders, switches and tab bars made of glass that refracts the page behind it, swells under your finger, and turns light or dark as the backdrop changes. You write the UI as plain code that runs every frame, and each widget keeps its own state.
 
-Work in progress, not on npm yet.
+Work in progress. It builds as an npm package, but it isn't published yet.
 
 ## What works
 
@@ -12,10 +12,14 @@ Work in progress, not on npm yet.
 - Shapes, text, icons and masks drawn on the GPU between the glass
 - Button, slider, switch, segmented control, tab bar, and a scroll area that glides and rubber-bands like iOS
 - Checkbox, radio buttons, button group, progress bar and link
-- A text field that types through the browser, so the IME, copy and paste and undo work as usual
+- A text field, and a text area that wraps its lines and grows. Both type through the browser, so the IME, copy and paste and undo work as usual
+- Pictures, drawn under the glass or inside it
 - Menus that grow out of their button, popups and tooltips
-- Layers, so windows and popups stack and take input in the right order
-- Keyboard use with Tab, Enter, Space, Escape and the arrow keys
+- Modal sheets, alerts and toasts
+- Layers, so windows, popups and sheets stack and take input in the right order
+- Keyboard use with Tab, Enter, Space, Escape and the arrow keys. Tab moves into the canvas and back out to the page
+- Screen readers: each control is mirrored as an invisible HTML element over the canvas
+- Frames are drawn only while something changes, so a still page uses no GPU time
 
 ## Try the demo
 
@@ -31,6 +35,8 @@ Then open http://127.0.0.1:5180/.
 ## Credits
 
 web-glass is based on [rust-glass](https://github.com/MasterKPG/rust-glass) by **Mohammad Amara**.
+
+The demo's photo is "Orange clouds over mountains" by Nitish Meena, from [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Orange_clouds_over_mountains_(Unsplash).jpg), CC0.
 
 ## License
 
