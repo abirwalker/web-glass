@@ -343,7 +343,8 @@ function frame(now: number) {
     s.strong('Placement');
     if (s.segmented(sheetPlacement)) demoSheet.placement = sheetPlacement.selected === 0 ? 'center' : 'bottom';
     s.space(8);
-    s.secondary('Press Escape or click outside to close. Tab stays inside the sheet.');
+    s.secondary('Press Escape or click outside to close.');
+    s.secondary('Tab stays inside while open.');
     s.space(12);
     s.horizontal(actions => {
       if (actions.button(confirmResetBtn)) resetAlert.open = true;
