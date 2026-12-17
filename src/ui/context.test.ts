@@ -95,3 +95,34 @@ test('focus goes away with its control', () => {
   ctx.end();
   assert.equal(frame(ctx).a.focused, false);
 });
+
+test('a finger drags the scroll area over a control below it, but not one inside it', () => {
+  const ctx = new Context();
+  const area = rect(0, 0, 400, 300);
+  const run = () => {
+    ctx.begin(vec2(800, 600), 1, (clock += 1 / 60));
+    const panel = ctx.interact('panel', area, 'drag');
+    const scroll = ctx.scrollArea('scroll', area);
+    const slider = ctx.interact('slider', rect(0, 0, 100, 40), 'drag');
+    ctx.end();
+    return { panel, scroll, slider };
+  };
+  run();
+  ctx.pointerDown(vec2(200, 200), true);
+  let f = run();
+  assert.deepEqual([f.scroll.pressed, f.panel.pressed], [true, false]);
+  ctx.pointerUp(vec2(200, 100));
+  run();
+  ctx.pointerDown(vec2(20, 20), true);
+  f = run();
+  assert.deepEqual([f.scroll.pressed, f.slider.pressed], [false, true]);
+  ctx.pointerUp(vec2(20, 20));
+  run();
+  // A mouse leaves scrolling to the wheel and drags the panel.
+  ctx.pointerDown(vec2(200, 200));
+  f = run();
+  assert.deepEqual([f.scroll.pressed, f.panel.pressed], [false, true]);
+  ctx.pointerUp(vec2(200, 200));
+  ctx.wheel(vec2(0, 50), vec2(20, 20));
+  assert.equal(run().scroll.wheel.y, 50, 'the wheel over a control inside still scrolls');
+});

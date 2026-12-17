@@ -1,0 +1,192 @@
+/**
+ * A vertical scroll area, ported from rust-glass's ScrollArea, with touch scrolling added in the
+ * way iOS scrolls: the content follows the finger, keeps gliding after a flick and slows down,
+ * and past either end it stretches with resistance and springs back.
+ *
+ * rust-glass leaves momentum to the system's trackpad events. Browsers send those as wheel
+ * events too, with their own glide, so wheel input is only smoothed here; a finger or pen drag
+ * gets the glide from this class.
+ */
+import { Spring, tuning } from '../animation.ts';
+import { rubberBand } from './thumb.ts';
+
+/** How the content moves in one frame. */
+export interface ScrollFrame {
+  /** How far the content is scrolled, in points, past the ends while it stretches. */
+  readonly offset: number;
+  /** How far it can scroll. */
+  readonly max: number;
+  /** The scroll bar's opacity, from 0 to 1. */
+  readonly bar: number;
+  /** `true` while anything moves, so another frame should follow. */
+  readonly moving: boolean;
+}
+
+/** Seconds the bar stays after the content stops, before it fades. */
+export const BAR_REST = 0.9;
+// iOS's normal deceleration rate, 0.998 per millisecond, as an exponential rate per second.
+const GLIDE = -Math.log(0.998) * 1000;
+// Past an end the glide dies at this rate and the stretch returns at RETURN.
+const OVER_GLIDE = 14;
+const RETURN = 9;
+// Velocity from the finger's last stretch of movement, so the flick, not the whole drag, counts.
+const SAMPLE_WINDOW = 0.1;
+
+export class ScrollArea {
+  /** Height of the area in points. Without one it fills the rest of its column. */
+  height: number | undefined;
+  /** Points over which content fades out at the top and bottom edges once it can scroll there. */
+  fade: number;
+  /** Room between the area's edges and its content, in points: `x` on the sides, `y` at the top and bottom. */
+  padding: { readonly x: number; readonly y: number };
+  /** @internal Where on the scroll bar the pointer holds it. */
+  barGrab = 0;
+
+  private readonly spring = new Spring(0);
+  // Where the content is headed, before the stretch at the ends is applied.
+  private target = 0;
+  private content = 0;
+  private view = 0;
+  private velocity = 0;
+  private dragging = false;
+  private grabOffset = 0;
+  private grabY = 0;
+  private samples: { t: number; y: number }[] = [];
+  private readonly barSpring = new Spring(0);
+  private lastMove = -Infinity;
+
+  constructor(options: { height?: number; fade?: number; padding?: { x: number; y: number } } = {}) {
+    this.height = options.height;
+    this.fade = options.fade ?? 0;
+    this.padding = options.padding ?? { x: 0, y: 0 };
+  }
+
+  /** How far the content is scrolled, in points. */
+  get offset(): number {
+    return this.spring.value;
+  }
+  /** How far the content can scroll, in points. */
+  max(): number {
+    return Math.max(this.content - this.view, 0);
+  }
+  /** Whether a finger or the bar is dragging the content. */
+  isDragging(): boolean {
+    return this.dragging;
+  }
+
+  /** Records the height of the area and of what it holds, as laid out this frame. */
+  measure(view: number, content: number): boolean {
+    const changed = Math.abs(content - this.content) > 0.5 || Math.abs(view - this.view) > 0.5;
+    this.view = view;
+    this.content = content;
+    return changed;
+  }
+
+  /** Scrolls by `delta` points from a wheel or trackpad, positive towards the end. */
+  wheel(delta: number, now: number) {
+    if (delta === 0) return;
+    // From where the content is now, so a wheel during a glide takes over from it smoothly.
+    if (this.velocity !== 0) this.target = this.spring.value;
+    this.velocity = 0;
+    this.target += delta;
+    this.lastMove = now;
+  }
+
+  /** A finger went down at height `y`: the content stops and follows it. */
+  press(y: number, now: number) {
+    this.dragging = true;
+    this.velocity = 0;
+    this.grabOffset = this.unstretch(this.spring.value);
+    this.target = this.grabOffset;
+    this.grabY = y;
+    this.samples = [{ t: now, y }];
+    this.lastMove = now;
+  }
+  /** The finger moved to height `y`. */
+  drag(y: number, now: number) {
+    if (!this.dragging) return;
+    this.target = this.grabOffset + (this.grabY - y);
+    this.samples.push({ t: now, y });
+    while (this.samples.length > 2 && now - this.samples[0]!.t > SAMPLE_WINDOW) this.samples.shift();
+    this.lastMove = now;
+  }
+  /** The finger lifted: the content glides on with the speed it had. */
+  release(now: number) {
+    if (!this.dragging) return;
+    this.dragging = false;
+    const first = this.samples[0]!;
+    const last = this.samples[this.samples.length - 1]!;
+    const span = last.t - first.t;
+    // A finger that came to rest before lifting does not fling.
+    const still = now - last.t > 0.06;
+    this.velocity = span > 0.005 && !still ? Math.max(Math.min((first.y - last.y) / span, 8000), -8000) : 0;
+    this.samples = [];
+  }
+
+  /** Moves the content to `offset` at once, as dragging the scroll bar does. */
+  jump(offset: number, now: number) {
+    this.velocity = 0;
+    this.target = Math.min(Math.max(offset, 0), this.max());
+    this.spring.set(this.target);
+    this.lastMove = now;
+  }
+  /** Scrolls just far enough that the span from `top` to `bottom`, in content points, shows. */
+  reveal(top: number, bottom: number, margin: number, now: number) {
+    const start = this.target + margin;
+    const end = this.target + this.view - margin;
+    const shift = top < start ? top - start : bottom > end ? Math.min(bottom - end, top - start) : 0;
+    if (shift === 0) return;
+    this.velocity = 0;
+    this.target = Math.min(Math.max(this.target + shift, 0), this.max());
+    this.lastMove = now;
+  }
+
+  /** Advances by `dt` seconds. Hovering or holding the bar keeps it shown. */
+  frame(dt: number, now: number, reduceMotion: boolean, barEngaged: boolean): ScrollFrame {
+    const max = this.max();
+    const limit = reduceMotion ? 0.5 : 46;
+    let moving = false;
+    if (!this.dragging) {
+      if (this.velocity !== 0) {
+        this.target += this.velocity * dt;
+        const outside = this.target < 0 || this.target > max;
+        this.velocity *= Math.exp(-dt * (outside ? OVER_GLIDE : GLIDE));
+        if (Math.abs(this.velocity) < 4) this.velocity = 0;
+        this.lastMove = now;
+        moving = true;
+      }
+      const inside = Math.min(Math.max(this.target, 0), max);
+      if (this.target !== inside) {
+        const back = (this.target - inside) * Math.exp(-dt * RETURN);
+        this.target = inside + (Math.abs(back) < 0.2 ? 0 : back);
+        moving = true;
+      }
+    }
+    const goal = this.stretch(this.target, max, limit);
+    if (this.dragging || this.velocity !== 0) this.spring.set(goal);
+    else if (this.spring.stepWithin(goal, tuning(0.17, 1), dt, 0.01)) {
+      this.lastMove = now;
+      moving = true;
+    }
+    const shown = barEngaged || now - this.lastMove < BAR_REST;
+    if (this.barSpring.step(shown ? 1 : 0, tuning(0.3, 1), dt)) moving = true;
+    return { offset: this.spring.value, max, bar: this.barSpring.value, moving: moving || this.dragging };
+  }
+
+  /** The offset shown for `target`: past the ends only part of the pull shows, as on iOS. */
+  private stretch(target: number, max: number, limit: number): number {
+    const inside = Math.min(Math.max(target, 0), max);
+    return inside + rubberBand(target - inside, limit);
+  }
+  // A finger that grabs content while it stretches holds it where it shows.
+  private unstretch(shown: number): number {
+    const max = this.max();
+    const inside = Math.min(Math.max(shown, 0), max);
+    const over = shown - inside;
+    if (over === 0) return shown;
+    // rubberBand(d, L) = sign(d)·(1 − 1/(0.55|d|/L + 1))·L, solved for d.
+    const limit = 46;
+    const f = Math.min(Math.abs(over) / limit, 0.95);
+    return inside + Math.sign(over) * ((1 / (1 - f) - 1) * limit) / 0.55;
+  }
+}

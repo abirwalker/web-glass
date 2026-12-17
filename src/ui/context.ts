@@ -18,6 +18,19 @@ export type Sense = 'hover' | 'click' | 'press' | 'drag';
 
 export type Key = 'Tab' | 'Enter' | 'Space' | 'Escape' | 'ArrowLeft' | 'ArrowRight' | 'ArrowUp' | 'ArrowDown';
 
+/** What reached a scroll area this frame, from {@link Context.scrollArea}. */
+export interface ScrollInput {
+  /** How far the wheel scrolled it, in points, positive towards the end. */
+  readonly wheel: Vec2;
+  /** A finger went down on it, away from its controls. */
+  readonly pressed: boolean;
+  /** The finger is still down. */
+  readonly held: boolean;
+  /** The finger lifted. */
+  readonly released: boolean;
+  readonly pointer: Vec2 | null;
+}
+
 /** How a control was used this frame. */
 export interface Response {
   readonly id: string;
@@ -42,6 +55,8 @@ interface Hit {
   readonly id: string;
   readonly rect: Rect;
   readonly sense: Sense;
+  /** Registered by {@link Context.scrollArea}: takes the wheel, not the pointer. */
+  readonly scroll?: boolean;
 }
 
 export class Context {
@@ -63,6 +78,9 @@ export class Context {
   private pressedNow = false;
   private releasedNow = false;
   private delta = Vec2.ZERO;
+  private wheelDelta = Vec2.ZERO;
+  private origin = Vec2.ZERO;
+  private touch = false;
   private keys: { key: Key; shift: boolean }[] = [];
   // Input since the last begin.
   private queued: Event[] = [];
@@ -70,6 +88,10 @@ export class Context {
   private hits: Hit[] = [];
   private prevHits: Hit[] = [];
   private hovered: string | null = null;
+  private scrollTarget: string | null = null;
+  private revealing = false;
+  private revealRect: Rect | null = null;
+  private repaintAt = Infinity;
   private active: string | null = null;
   private focus: string | null = null;
   private focusByKey = false;
@@ -89,8 +111,13 @@ export class Context {
   pointerMove(p: Vec2) {
     this.queued.push({ kind: 'move', p });
   }
-  pointerDown(p: Vec2) {
-    this.queued.push({ kind: 'down', p });
+  /** The pointer went down at `p`; `touch` for a finger, which can drag a scroll area. */
+  pointerDown(p: Vec2, touch = false) {
+    this.queued.push({ kind: 'down', p, touch });
+  }
+  /** A wheel or trackpad scrolled by `delta` points, positive towards the end, with the pointer at `p`. */
+  wheel(delta: Vec2, p: Vec2) {
+    this.queued.push({ kind: 'wheel', delta, p });
   }
   pointerUp(p: Vec2) {
     this.queued.push({ kind: 'up', p });
@@ -114,6 +141,7 @@ export class Context {
     this.pixelsPerPoint = ppp;
     this.screen = Rect.fromMinSize(Vec2.ZERO, size);
     this.repaint = false;
+    if (this.repaintAt <= time) this.repaintAt = Infinity;
     this.applyInput();
     const t = this.theme;
     this.paint.begin({ ppp, glassTint: t.glassTint, reduceTransparency: t.reduceTransparency, increaseContrast: t.increaseContrast });
@@ -122,21 +150,38 @@ export class Context {
     [this.hits, this.prevHits] = [this.prevHits, this.hits];
     this.hits.length = 0;
     this.hovered = null;
+    this.scrollTarget = null;
     const p = this.pointerAt;
+    let fingerScroll = false;
     if (p) {
-      // The last control registered under the pointer is the one drawn on top.
+      // The last control registered under the pointer is the one drawn on top. The wheel goes to
+      // the innermost scroll area under it.
       for (let i = this.prevHits.length - 1; i >= 0; i--) {
         const h = this.prevHits[i]!;
         if (!h.rect.contains(p)) continue;
+        if (h.scroll) {
+          if (this.scrollTarget === null) {
+            this.scrollTarget = h.id;
+            // A finger drags the scroll area unless it landed on a control inside it.
+            if (this.pressedNow && this.touch && this.hovered === null) {
+              this.active = h.id;
+              fingerScroll = true;
+            }
+          }
+          continue;
+        }
+        if (this.hovered !== null) continue;
         this.hovered = h.id;
-        if (this.pressedNow && h.sense !== 'hover') this.active = h.id;
-        break;
+        // Below a scroll area that a finger took, the control under it stays hovered but not pressed.
+        if (this.pressedNow && h.sense !== 'hover' && !fingerScroll) this.active = h.id;
       }
     }
     if (this.pressedNow) {
       this.focusByKey = false;
       if (this.hovered !== this.focus) this.focus = null;
     }
+    this.revealing = false;
+    this.revealRect = null;
     for (let i = this.keys.findIndex(k => k.key === 'Tab'); i >= 0; i = this.keys.findIndex(k => k.key === 'Tab')) {
       this.moveFocus(this.keys[i]!.shift ? -1 : 1);
       this.keys.splice(i, 1);
@@ -178,10 +223,52 @@ export class Context {
     };
   }
 
-  /** Puts `id` in the Tab order of this frame. */
-  focusable(id: string) {
+  /**
+   * Registers `rect` as the scroll area `id` and returns how far the wheel scrolled it this
+   * frame. Register it before its content, so the content takes the pointer.
+   */
+  scrollArea(id: string, rect: Rect, clip: Rect = Rect.EVERYTHING): ScrollInput {
+    const visible = rect.intersect(clip);
+    if (visible.width() > 0 && visible.height() > 0) this.hits.push({ id, rect: visible, sense: 'drag', scroll: true });
+    const held = this.active === id && (this.down || this.releasedNow);
+    return {
+      wheel: this.scrollTarget === id ? this.wheelDelta : Vec2.ZERO,
+      pressed: held && this.pressedNow,
+      held: held && this.down,
+      released: held && this.releasedNow,
+      pointer: this.pointerAt,
+    };
+  }
+
+  /**
+   * The rectangle of the control that keyboard focus just moved to, for the scroll area around it
+   * to bring into view. The innermost area takes it.
+   */
+  takeReveal(): Rect | null {
+    const r = this.revealRect;
+    this.revealRect = null;
+    return r;
+  }
+
+  /** Where the pointer went down last. */
+  pressOrigin(): Vec2 {
+    return this.origin;
+  }
+  /** Whether the pointer that went down last is a finger. */
+  isTouch(): boolean {
+    return this.touch;
+  }
+  /** Seconds, as given to {@link Context.begin}. */
+  now(): number {
+    return this.time ?? 0;
+  }
+
+  /** Puts `id`, drawn at `rect`, in the Tab order of this frame. */
+  focusable(id: string, rect?: Rect) {
     this.focusList.push(id);
-    if (this.focus === id) this.focusSeen = true;
+    if (this.focus !== id) return;
+    this.focusSeen = true;
+    if (this.revealing && rect) this.revealRect = rect;
   }
   /** Whether `id` has focus from the keyboard, so it should show a focus ring. */
   showsFocus(id: string): boolean {
@@ -199,9 +286,17 @@ export class Context {
   requestRepaint() {
     this.repaint = true;
   }
+  /** Asks for a frame `seconds` from now, for something that changes after a pause. */
+  requestRepaintAfter(seconds: number) {
+    this.repaintAt = Math.min(this.repaintAt, this.now() + Math.max(seconds, 0));
+  }
   /** Whether anything asked for another frame: an animation, a click, or input that came in. */
   wantsRepaint(): boolean {
     return this.repaint || this.adapter.moving();
+  }
+  /** Seconds until the next frame is wanted: 0 for right away, `Infinity` for none until input. */
+  nextRepaint(): number {
+    return this.wantsRepaint() ? 0 : Math.max(this.repaintAt - this.now(), 0);
   }
 
   /** @internal The size a row or column of `id` took in the last frame. */
@@ -225,12 +320,14 @@ export class Context {
     const next = at < 0 ? (direction > 0 ? 0 : list.length - 1) : (at + direction + list.length) % list.length;
     this.focus = list[next]!;
     this.focusByKey = true;
+    this.revealing = true;
   }
 
   private applyInput() {
     this.pressedNow = false;
     this.releasedNow = false;
     this.keys = [];
+    this.wheelDelta = Vec2.ZERO;
     const before = this.pointerAt;
     for (const e of this.queued) {
       switch (e.kind) {
@@ -239,8 +336,14 @@ export class Context {
           break;
         case 'down':
           this.pointerAt = e.p;
+          this.origin = e.p;
+          this.touch = e.touch;
           this.down = true;
           this.pressedNow = true;
+          break;
+        case 'wheel':
+          this.pointerAt = e.p;
+          this.wheelDelta = this.wheelDelta.add(e.delta);
           break;
         case 'up':
           this.pointerAt = e.p;
@@ -263,7 +366,9 @@ export class Context {
 }
 
 type Event =
-  | { readonly kind: 'move' | 'down' | 'up'; readonly p: Vec2 }
+  | { readonly kind: 'move' | 'up'; readonly p: Vec2 }
+  | { readonly kind: 'down'; readonly p: Vec2; readonly touch: boolean }
+  | { readonly kind: 'wheel'; readonly delta: Vec2; readonly p: Vec2 }
   | { readonly kind: 'cancel' }
   | { readonly kind: 'key'; readonly key: Key; readonly shift: boolean };
 

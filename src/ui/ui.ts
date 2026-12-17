@@ -12,7 +12,9 @@ import { Rect, vec2, type Vec2 } from '../geometry.ts';
 import { Corner } from '../material.ts';
 import { Surface } from '../theme.ts';
 import type { TextStyle } from '../gpu/text.ts';
+import type { Icon } from '../icon.ts';
 import { Button, buttonContent } from '../widgets/button.ts';
+import { BAR_REST, type ScrollArea } from '../widgets/scroll.ts';
 import type { Segmented } from '../widgets/segmented.ts';
 import { Slider } from '../widgets/slider.ts';
 import { Switch } from '../widgets/switch.ts';
@@ -33,6 +35,8 @@ export class Ui {
   spacing: number;
   /** Where items narrower than a column go in it. */
   align: Align = 'start';
+  /** Controls outside it take no input, as in a scroll area. */
+  clip: Rect = Rect.EVERYTHING;
   private readonly dir: Dir;
   private cursor: Vec2;
   private content: Rect;
@@ -57,6 +61,9 @@ export class Ui {
 
   availableWidth(): number {
     return Math.max(this.maxRect.max.x - this.cursor.x, 0);
+  }
+  availableHeight(): number {
+    return Math.max(this.maxRect.max.y - this.cursor.y, 0);
   }
 
   /** The rectangle the content took so far. */
@@ -106,6 +113,7 @@ export class Ui {
     const max = new Rect(vec2(x, y), vec2(Math.max(this.maxRect.max.x, x), this.maxRect.max.y));
     const ui = new Ui(this.ctx, max, id, this.surface, { kind: 'horizontal', row: prev.y });
     ui.spacing = this.spacing;
+    ui.clip = this.clip;
     const out = f(ui);
     const used = ui.content.size();
     this.ctx.remember(id, used);
@@ -123,6 +131,7 @@ export class Ui {
       : this.cursor.add(vec2(0, gap));
     const ui = new Ui(this.ctx, new Rect(start, vec2(start.x + width, this.maxRect.max.y)), id, this.surface);
     ui.spacing = this.spacing;
+    ui.clip = this.clip;
     const out = f(ui);
     const used = ui.content.size();
     this.ctx.remember(id, used);
@@ -132,7 +141,7 @@ export class Ui {
 
   /** Registers `rect` for input as the control `id`. */
   interact(id: string, rect: Rect, sense: Sense): Response {
-    return this.ctx.interact(id, rect, sense);
+    return this.ctx.interact(id, rect, sense, this.clip);
   }
 
   /** Text in the body size and the surface's text color. */
@@ -161,7 +170,7 @@ export class Ui {
     const rect = this.allocate(button.measure(this.ctx.theme, measure));
     const id = this.nextId();
     const r = this.interact(id, rect, 'click');
-    this.ctx.focusable(id);
+    this.ctx.focusable(id, rect);
     if (r.pointer) button.pointer(r.pointer);
     if (r.pressed && r.pointer) button.press(r.pointer);
     if (r.released && r.pointer) button.release(r.pointer);
@@ -183,7 +192,7 @@ export class Ui {
     const rect = this.allocate(vec2(this.availableWidth(), Slider.height(this.ctx.theme, slider.scale)));
     const id = this.nextId();
     const r = this.interact(id, rect, 'drag');
-    this.ctx.focusable(id);
+    this.ctx.focusable(id, rect);
     const before = slider.value;
     if (r.pressed && r.pointer) slider.press(r.pointer.x);
     if (r.held && r.pointer) slider.drag(r.pointer.x);
@@ -208,7 +217,7 @@ export class Ui {
     const rect = this.allocate(Switch.size(toggle.scale));
     const id = this.nextId();
     const r = this.interact(id, rect.expand(4), 'drag');
-    this.ctx.focusable(id);
+    this.ctx.focusable(id, rect);
     const before = toggle.on;
     if (r.pressed && r.pointer) toggle.press(r.pointer.x);
     if (r.held && r.pointer) toggle.drag(r.pointer.x);
@@ -231,7 +240,7 @@ export class Ui {
     const rect = this.allocate(vec2(width, natural.y));
     const id = this.nextId();
     const r = this.interact(id, rect, 'drag');
-    this.ctx.focusable(id);
+    this.ctx.focusable(id, rect);
     const before = control.selected;
     if (r.pressed && r.pointer) control.press(r.pointer.x);
     if (r.held && r.pointer) control.drag(r.pointer.x);
@@ -268,7 +277,7 @@ export class Ui {
     const id = this.nextId();
     const rect = Rect.fromCenterSize(center, bar.size()).snap(this.ctx.pixelsPerPoint);
     const r = this.interact(id, rect, 'drag');
-    this.ctx.focusable(id);
+    this.ctx.focusable(id, rect);
     const before = bar.selected;
     if (r.pressed && r.pointer) bar.down(r.pointer);
     if (r.held && r.pointer) bar.move(r.pointer);
@@ -282,6 +291,90 @@ export class Ui {
     if (this.ctx.showsFocus(id)) this.ctx.paint.stroke(f.bar.bounds().expand(3.5), Corner.CAPSULE, 2.5, f.accent);
     if (f.moving) this.ctx.requestRepaint();
     return bar.selected !== before;
+  }
+
+  /**
+   * Adds `area` across the available width and lays out what `f` adds in it, scrolled. A wheel
+   * over it, a finger dragging it or its bar scroll it, and Tab scrolls a control into view.
+   */
+  scroll<R>(area: ScrollArea, f: (ui: Ui) => R): R {
+    const ctx = this.ctx;
+    const p = ctx.paint;
+    const id = this.nextId();
+    const view = this.allocate(vec2(this.availableWidth(), area.height ?? this.availableHeight()));
+    const input = ctx.scrollArea(id, view, this.clip);
+    const now = ctx.now();
+    area.wheel(input.wheel.y, now);
+    if (input.pressed && input.pointer) area.press(input.pointer.y, now);
+    if (input.held && input.pointer) area.drag(input.pointer.y, now);
+    if (input.released) area.release(now);
+
+    // The bar from where it was last frame, so dragging it lands on what was drawn.
+    const bar = this.scrollBar(area, view);
+    const grab = bar && ctx.interact(`${id}/bar`, bar.hit, 'drag', this.clip);
+    if (grab && bar && grab.pointer) {
+      if (grab.pressed) area.barGrab = grab.pointer.y - bar.top;
+      if (grab.held) area.jump(((grab.pointer.y - area.barGrab - bar.trackTop) / Math.max(bar.travel, 1)) * area.max(), now);
+    }
+    const f0 = area.frame(ctx.dt, now, ctx.theme.reduceMotion, !!grab && (grab.hovered || grab.held));
+
+    const ppp = ctx.pixelsPerPoint;
+    const shown = Math.round(f0.offset * ppp) / ppp;
+    const oldClip = p.clip;
+    const oldMask = p.mask;
+    // Room on the sides for shadows and for glass that swells under a press.
+    const sides = new Rect(vec2(view.min.x - 30, view.min.y), vec2(view.max.x + 30, view.max.y));
+    p.clip = oldClip.intersect(sides);
+    if (area.fade > 0 && f0.max > 0.5) {
+      const edge = (o: number) => Math.min(Math.max(o / 24, 0), 1) * area.fade;
+      p.mask = p.addMask(sides, Corner.radius(0), false, { top: edge(f0.offset), bottom: edge(f0.max - f0.offset) });
+    }
+    const pad = area.padding;
+    const body = new Rect(vec2(view.min.x + pad.x, view.min.y - shown + pad.y), vec2(view.max.x - pad.x, view.min.y - shown + 1e5));
+    const ui = new Ui(ctx, body, id, this.surface);
+    ui.spacing = this.spacing;
+    ui.clip = this.clip.intersect(view);
+    const out = f(ui);
+    p.clip = oldClip;
+    p.mask = oldMask;
+
+    const reveal = ctx.takeReveal();
+    const top = view.min.y - shown;
+    if (reveal && reveal.intersects(body)) area.reveal(reveal.min.y - top, reveal.max.y - top, 12, now);
+    if (area.measure(view.height(), ui.used().max.y - top + pad.y)) ctx.requestRepaint();
+
+    const drawn = this.scrollBar(area, view, f0.offset);
+    if (drawn && f0.bar > 0.004) {
+      const wide = grab && (grab.hovered || grab.held) ? 3 : 0;
+      const r = new Rect(vec2(view.max.x - 4 - 4 - wide, drawn.top), vec2(view.max.x - 4, drawn.top + drawn.length));
+      p.fill(r, Corner.CAPSULE, Color.black(0.38).lerp(Color.white(0.45), this.surface.darkness()).fade(f0.bar));
+    }
+    if (f0.moving) ctx.requestRepaint();
+    else if (f0.bar > 0.004) ctx.requestRepaintAfter(BAR_REST);
+    return out;
+  }
+
+  // Where the bar of `area` goes in `view`: shorter while the content stretches past an end.
+  private scrollBar(area: ScrollArea, view: Rect, offset = area.offset) {
+    const max = area.max();
+    if (max <= 1) return null;
+    const trackTop = view.min.y + 6;
+    const track = view.height() - 12;
+    if (track < 8) return null;
+    const full = Math.min(Math.max((view.height() / (max + view.height())) * track, Math.min(28, track)), track);
+    const over = Math.abs(offset - Math.min(Math.max(offset, 0), max));
+    const length = Math.max(full - over * 0.6, 12);
+    const travel = track - length;
+    const top = trackTop + travel * Math.min(Math.max(offset / max, 0), 1);
+    const hit = new Rect(vec2(view.max.x - 14, top), vec2(view.max.x, top + length));
+    return { top, length, trackTop, travel, hit };
+  }
+
+  /** `icon` `size` points large, in the surface's text color unless `color` is given. */
+  icon(icon: Icon, size: number, color?: Color): Rect {
+    const r = this.allocate(vec2(size, size));
+    this.ctx.paint.icon(r.center(), size, icon, color ?? this.surface.textColor());
+    return r;
   }
 
   /** A ring around `rect` while the control `id` has keyboard focus. */
