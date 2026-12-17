@@ -86,6 +86,7 @@ class InputHost implements TextHost {
     this.canvas.after(i);
     i.addEventListener('input', this.report);
     i.addEventListener('select', this.report);
+    let keyMenuAt = -Infinity;
     i.addEventListener('keydown', e => {
       // Keys that move between controls go to the context; the rest edit the text. None reach
       // the page, whose shortcuts would fire while typing.
@@ -93,12 +94,18 @@ class InputHost implements TextHost {
       const plain = !e.altKey && !e.ctrlKey && !e.metaKey;
       // The textarea's own lines are not the ones drawn, so the control moves between them.
       const moves = lines && plain && (e.key === 'ArrowUp' || e.key === 'ArrowDown' || e.key === 'Home' || e.key === 'End');
-      if (e.key === 'Tab' || e.key === 'Escape' || (e.key === 'Enter' && !lines) || moves) {
-        if (ctx.keyDown(e.key, e.shiftKey)) e.preventDefault();
-        else skipCanvas(this.canvas);
+      const contextKey = plain && (e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey));
+      if (e.key === 'Tab' || e.key === 'Escape' || (e.key === 'Enter' && !lines) || moves || contextKey) {
+        if (ctx.keyDown(e.key, e.shiftKey)) {
+          if (contextKey) keyMenuAt = performance.now();
+          e.preventDefault();
+        } else if (!contextKey) skipCanvas(this.canvas);
       }
       // Arrows and Home move the selection after this event.
       setTimeout(this.report);
+    });
+    i.addEventListener('contextmenu', e => {
+      if (performance.now() - keyMenuAt < 100) e.preventDefault();
     });
     i.addEventListener('blur', e => {
       i.setAttribute('aria-hidden', 'true');
@@ -229,7 +236,7 @@ class AccessMirror implements AccessHost {
       input.tabIndex = -1;
       input.addEventListener('input', () => ctx.accessAction(id, { kind: 'set', value: Number(input.value) }));
       el = input;
-    } else if (n.role === 'text' || n.role === 'progressbar' || n.role === 'img' || n.role === 'dialog' || n.role === 'alertdialog' || n.role === 'status' || n.role === 'radiogroup' || n.role === 'tablist' || n.role === 'listbox') {
+    } else if (n.role === 'text' || n.role === 'progressbar' || n.role === 'img' || n.role === 'dialog' || n.role === 'alertdialog' || n.role === 'status' || n.role === 'radiogroup' || n.role === 'tablist' || n.role === 'listbox' || n.role === 'menu') {
       el = document.createElement('div');
     } else {
       el = document.createElement(n.role === 'textbox' || n.role === 'option' ? 'div' : 'button');
@@ -272,7 +279,7 @@ class AccessMirror implements AccessHost {
       return;
     }
     const dialog = n.role === 'dialog' || n.role === 'alertdialog';
-    const group = n.role === 'radiogroup' || n.role === 'tablist' || n.role === 'listbox';
+    const group = n.role === 'radiogroup' || n.role === 'tablist' || n.role === 'listbox' || n.role === 'menu';
     const combobox = n.role === 'combobox';
     const text = n.role === 'textbox' ? (n.text ?? '')
       : combobox ? (n.valueText ?? n.label)
@@ -355,11 +362,33 @@ export function listen(canvas: HTMLCanvasElement, ctx: Context): () => void {
     e.preventDefault();
   };
   // While the canvas or a mirror element has focus, Tab, Space and arrows are the controls', not the page's.
+  let keyMenuAt = -Infinity;
   const key = (e: KeyboardEvent) => {
     if (e.altKey || e.ctrlKey || e.metaKey) return;
-    if ((e.key === 'Home' || e.key === 'End') && !(e.target instanceof HTMLElement && e.target.getAttribute('role') === 'spinbutton')) return;
-    if (ctx.keyDown(e.key, e.shiftKey)) e.preventDefault();
-    else if (e.key === 'Tab') skipCanvas(canvas);
+    const role = e.target instanceof HTMLElement ? e.target.getAttribute('role') : null;
+    if ((e.key === 'Home' || e.key === 'End') && role !== 'spinbutton' && role !== 'option' && role !== 'menuitem' && role !== 'menuitemcheckbox') return;
+    if (ctx.keyDown(e.key, e.shiftKey)) {
+      if (e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey)) keyMenuAt = performance.now();
+      e.preventDefault();
+    } else if (e.key === 'Tab') skipCanvas(canvas);
+  };
+  const contextMenu = (e: MouseEvent) => {
+    // Suppress the trailing browser contextmenu event after Shift+F10 or the ContextMenu key.
+    if (performance.now() - keyMenuAt < 100) {
+      e.preventDefault();
+      return;
+    }
+    const pointerType = 'pointerType' in e ? String((e as PointerEvent).pointerType) : '';
+    if (pointerType === '' && e.button === 0) {
+      if (ctx.keyDown('ContextMenu', false)) e.preventDefault();
+      return;
+    }
+    const p = at(e);
+    if (ctx.hasContextTargetAt(p)) {
+      e.preventDefault();
+      if (!host.has(document.activeElement) && document.activeElement !== canvas) focusCanvas();
+    }
+    ctx.secondaryClick(p);
   };
   const focusIn = (e: FocusEvent) => {
     if (quiet) return;
@@ -385,6 +414,7 @@ export function listen(canvas: HTMLCanvasElement, ctx: Context): () => void {
   const keyTargets: HTMLElement[] = [canvas, mirror.root];
   for (const el of keyTargets) {
     el.addEventListener('keydown', key);
+    el.addEventListener('contextmenu', contextMenu);
     el.addEventListener('focusout', focusOut);
   }
   return () => {
@@ -397,6 +427,7 @@ export function listen(canvas: HTMLCanvasElement, ctx: Context): () => void {
     canvas.removeEventListener('focus', focusIn);
     for (const el of keyTargets) {
       el.removeEventListener('keydown', key);
+      el.removeEventListener('contextmenu', contextMenu);
       el.removeEventListener('focusout', focusOut);
     }
     if (tabbable) canvas.removeAttribute('tabindex');

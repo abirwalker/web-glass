@@ -10,7 +10,7 @@
 import { backdropSurface, newKey } from '../adapt.ts';
 import { tuning, Tuning } from '../animation.ts';
 import { Color } from '../color.ts';
-import { Rect, smoothstep, vec2, type Vec2 } from '../geometry.ts';
+import { Rect, smoothstep, Vec2, vec2 } from '../geometry.ts';
 import { Corner, Glass, Material } from '../material.ts';
 import { Surface } from '../theme.ts';
 import type { TextStyle } from '../gpu/text.ts';
@@ -24,6 +24,7 @@ import type { ButtonGroup } from '../widgets/button-group.ts';
 import { graphemeStops, type EditableText, type TextField } from '../widgets/text-field.ts';
 import { lineOf, wrap, type TextArea } from '../widgets/text-area.ts';
 import { CHECK_BOX, CHECK_GAP, CHECK_ROW, type CheckFrame, type Checkbox, type RadioGroup } from '../widgets/checkbox.ts';
+import type { ContextMenu } from '../widgets/context-menu.ts';
 import { popupPresence, type Popup } from '../widgets/popup.ts';
 import type { Sheet } from '../widgets/sheet.ts';
 import type { Toast } from '../widgets/toast.ts';
@@ -83,6 +84,17 @@ export class Ui {
   private first = true;
   private last: Response | null = null;
   private pendingName: string | null = null;
+  private menuContext: {
+    highlighted: number;
+    pointerMoved: boolean;
+    open: boolean;
+    focusIndex: number | null;
+    enterIndex: number | null;
+    setHighlight: (index: number) => void;
+    itemIds: string[];
+    bounds: Rect;
+    picked: boolean;
+  } | null = null;
 
   constructor(ctx: Context, maxRect: Rect, id = 'ui', surface?: Surface, dir: Dir = { kind: 'vertical' }) {
     this.ctx = ctx;
@@ -244,7 +256,28 @@ export class Ui {
   /** Adds a row of a menu across the available width and returns `true` when it was chosen. */
   menuItem(label: string, options: MenuItemOptions = {}): boolean {
     const role = options.checked === undefined ? 'menuitem' : 'menuitemcheckbox';
-    return this.drawMenuRow(label, options, role, this.nextId(), true, false).clicked;
+    const mc = this.menuContext;
+    if (!mc) return this.drawMenuRow(label, options, role, this.nextId(), true, false).clicked;
+    const index = mc.itemIds.length;
+    const id = this.nextId();
+    mc.itemIds.push(id);
+    const active = mc.open && index === mc.highlighted;
+    const inTabOrder = mc.open && (active || (mc.highlighted < 0 && index === 0));
+    const r = this.drawMenuRow(label, options, role, id, inTabOrder, active);
+    mc.bounds = mc.bounds.union(r.rect);
+    if (mc.open && mc.pointerMoved && r.hovered) mc.setHighlight(index);
+    if (mc.open && mc.focusIndex === index) this.ctx.setFocus(id, true);
+    const picked = mc.open && (r.clicked || mc.enterIndex === index);
+    if (picked) mc.picked = true;
+    return picked;
+  }
+
+  /** Thin horizontal divider across the available width, as between sections of a menu. */
+  separator(): Rect {
+    const rect = this.allocate(vec2(this.availableWidth(), 9));
+    const y = rect.center().y;
+    this.ctx.paint.line(vec2(rect.min.x + 10, y), vec2(rect.max.x - 10, y), 1, this.surface.separatorColor());
+    return rect;
   }
 
   // Shared menu row used by both `menuItem` and `select` options.
@@ -1181,7 +1214,7 @@ export class Ui {
         p.addGlass(Glass.of(fr.shape.shrink(1), Corner.radius(Math.max(fr.radius - 1, 0)), Material.blur(fr.blur)).withPresence(fr.presence));
       }
       [p.clip, p.mask, p.opacity] = [oldClip, oldMask, oldOpacity];
-      if (popup.settled() && (ctx.pressedOutside(fr.shape.union(anchor)) || ctx.takeKey('Escape'))) popup.open = false;
+      if (popup.settled() && (ctx.pressedOutside(fr.shape.union(anchor)) || ctx.secondaryPressedOutside(fr.shape) || ctx.takeKey('Escape'))) popup.open = false;
       if (!popup.open) ctx.clearLayer(layer);
       return out;
     });
@@ -1334,6 +1367,121 @@ export class Ui {
     });
     select.wasOpen = select.popup.open;
     return select.selected !== before;
+  }
+
+  /**
+   * Attaches `menu` to `target` (a control's {@link Response} or a {@link Rect}), opening at the
+   * pointer on right-click or touch long-press, or at the focused control on Shift+F10 or the
+   * ContextMenu key. Choosing any {@link Ui.menuItem} inside `f` closes the menu. Returns what `f`
+   * returned, or `undefined` while closed.
+   */
+  contextMenu<R>(menu: ContextMenu, target: Response | Rect, f: (ui: Ui) => R): R | undefined {
+    this.ctx.claim(menu, 'ContextMenu');
+    const ctx = this.ctx;
+    const name = this.pendingName;
+    this.pendingName = null;
+    const id = this.nextId();
+    const targetRect = target instanceof Rect ? target : target.rect;
+    const controlId = target instanceof Rect ? null : target.id;
+    const trigger = ctx.contextTarget(id, targetRect, controlId, this.clip);
+    let focusIndex: number | null = null;
+    if (trigger) {
+      menu.openAt(trigger.at);
+      menu.opener = trigger.byKey ? trigger.opener : null;
+      menu.highlighted = trigger.byKey ? 0 : -1;
+      menu.lastPointer = ctx.pointer();
+      if (trigger.byKey) focusIndex = 0;
+    }
+
+    const bounds = ctx.screen.width() > 18 && ctx.screen.height() > 18 ? ctx.screen.shrink(9) : ctx.screen;
+    const at = vec2(
+      Math.min(Math.max(menu.anchor.x, bounds.min.x), bounds.max.x),
+      Math.min(Math.max(menu.anchor.y, bounds.min.y), bounds.max.y),
+    );
+    const anchor = Rect.fromCenterSize(at, Vec2.splat(18));
+    menu.popup.width = menu.width;
+    const menuRoleId = `${id}/menu`;
+
+    const out = this.drawPopup(menu.popup, anchor, inner => {
+      const itemPrefix = `${inner.id}/`;
+      if (menu.popup.open) {
+        const focused = ctx.focused();
+        const inMenu = focused !== null && focused.startsWith(itemPrefix);
+        // Tabbing out of the open menu closes it cleanly instead of leaving it floating.
+        if (menu.popup.settled() && ctx.isFocusByKey() && focused !== null && !inMenu) {
+          menu.popup.open = false;
+          menu.opener = null;
+        }
+      }
+
+      let enterIndex: number | null = null;
+      if (menu.popup.open) {
+        if (ctx.takeKey('ArrowDown')) {
+          if (menu.itemCount > 0) menu.nudgeHighlight(1);
+          else menu.highlighted = 0;
+          focusIndex = menu.highlighted;
+        }
+        if (ctx.takeKey('ArrowUp')) {
+          if (menu.itemCount > 0) menu.nudgeHighlight(-1);
+          else menu.highlighted = 0;
+          focusIndex = menu.highlighted;
+        }
+        if (ctx.takeKey('Home') && menu.itemCount > 0) {
+          menu.highlighted = 0;
+          focusIndex = 0;
+        }
+        if (ctx.takeKey('End') && menu.itemCount > 0) {
+          menu.highlighted = menu.itemCount - 1;
+          focusIndex = menu.highlighted;
+        }
+        if (menu.popup.settled() && ctx.takeKey('Escape')) {
+          menu.popup.open = false;
+          if (menu.opener) ctx.setFocus(menu.opener, true);
+          menu.opener = null;
+        }
+        if (menu.popup.settled() && !ctx.focused() && menu.highlighted >= 0 && ctx.takeKey('Enter')) {
+          enterIndex = menu.highlighted;
+        }
+      }
+
+      const pointer = ctx.pointer();
+      const pointerMoved = !!pointer && (!menu.lastPointer || !pointer.equals(menu.lastPointer));
+      menu.lastPointer = pointer;
+
+      const mc = {
+        highlighted: menu.highlighted,
+        pointerMoved,
+        open: menu.popup.open,
+        focusIndex,
+        enterIndex,
+        setHighlight: (index: number) => { menu.highlighted = index; },
+        itemIds: [] as string[],
+        bounds: Rect.NOTHING,
+        picked: false,
+      };
+      inner.menuContext = mc;
+      const res = f(inner);
+      inner.menuContext = null;
+
+      menu.itemCount = mc.itemIds.length;
+      if (menu.highlighted >= mc.itemIds.length) menu.highlighted = mc.itemIds.length - 1;
+      if (mc.picked) {
+        const byKey = ctx.isFocusByKey() || enterIndex !== null;
+        menu.popup.open = false;
+        if (byKey && menu.opener) ctx.setFocus(menu.opener, true);
+        menu.opener = null;
+      } else if (menu.popup.open && mc.itemIds.length > 0) {
+        ctx.describe(menuRoleId, mc.bounds, { role: 'menu', label: name ?? menu.label, owns: mc.itemIds });
+      }
+      return res;
+    });
+
+    if (!menu.popup.open && menu.wasOpen) {
+      menu.highlighted = -1;
+      menu.opener = null;
+    }
+    menu.wasOpen = menu.popup.open;
+    return out;
   }
 
   /**

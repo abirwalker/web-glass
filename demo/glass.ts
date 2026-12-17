@@ -3,7 +3,7 @@
 // tooltips, a tab bar whose selection flows like a drop, a clear circle and two drops that fuse.
 // The Photo backdrop is a picture the library draws itself, under the glass.
 import {
-  Alert, Button, ButtonGroup, Checkbox, Color, ColorPicker, Context, Corner, Glass, glassShape, ICONS, listen, Material, newKey, Picture, Popup, RadioGroup, Rect, rect,
+  Alert, Button, ButtonGroup, Checkbox, Color, ColorPicker, Context, ContextMenu, Corner, Glass, glassShape, ICONS, listen, Material, newKey, Picture, Popup, RadioGroup, Rect, rect,
   Renderer, runFrames, ScrollArea, Segmented, Select, Sheet, Slider, SpringRect, Stepper, Surface, Switch, TabBar, TextArea, TextField, Theme, Toast, Tuning, Ui, Vec2, vec2,
   type Icon,
 } from '../src/index.ts';
@@ -160,6 +160,7 @@ function drawBackdrop(t: number) {
 const PANEL_CORNER = 28;
 interface Panel {
   readonly name: string;
+  readonly title: string;
   readonly home: Rect;
   readonly spring: SpringRect;
   target: Rect;
@@ -167,11 +168,13 @@ interface Panel {
   readonly key: number;
   // Its content scrolls under its edges, fading out there.
   readonly scroll: ScrollArea;
+  readonly menu: ContextMenu;
   readonly content: (ui: Ui) => void;
 }
-function makePanel(name: string, home: Rect, content: (ui: Ui) => void): Panel {
+function makePanel(name: string, title: string, home: Rect, content: (ui: Ui) => void): Panel {
   const scroll = new ScrollArea({ fade: 18, padding: { x: 24, y: 20 }, corner: PANEL_CORNER });
-  return { name, home, spring: new SpringRect(home), target: home, grab: Vec2.ZERO, key: newKey(), scroll, content };
+  const menu = new ContextMenu({ width: 220, label: `${title} panel actions` });
+  return { name, title, home, spring: new SpringRect(home), target: home, grab: Vec2.ZERO, key: newKey(), scroll, menu, content };
 }
 
 // One of each kind over the backdrop, each with a real action.
@@ -285,12 +288,16 @@ function textContent(ui: Ui) {
   }
 }
 
-const panels = [makePanel('controls', rect(80, 90, 340, 302), panelContent), makePanel('text', rect(456, 120, 300, 302), textContent)];
+const panels = [
+  makePanel('controls', 'Controls', rect(80, 90, 340, 302), panelContent),
+  makePanel('text', 'Notes and icons', rect(456, 120, 300, 302), textContent),
+];
 
 // A panel lies over the content and refracts everything it is dragged over. It is registered
 // before its controls, so they take the pointer and it drags from any spot between them.
 function drawPanel(panel: Panel, dt: number) {
-  ctx.withLayer(ctx.layer(panel.name, 'window'), () => {
+  const layer = ctx.layer(panel.name, 'window');
+  ctx.withLayer(layer, () => {
     panel.spring.step(panel.target, Tuning.SMOOTH, Tuning.SMOOTH, dt);
     const box = panel.spring.rect();
     const drag = ctx.interact(panel.name, box, 'drag');
@@ -301,7 +308,20 @@ function drawPanel(panel: Panel, dt: number) {
     const glass = Glass.of(box, PANEL_CORNERS[panelCorners.selected]!, PANELS[panelKind.selected]!);
     ctx.adapter.prepare(panel.key, glass, false);
     ctx.paint.addGlass(glass);
-    new Ui(ctx, box, panel.name, Surface.glass(0)).scroll(panel.scroll, panel.content);
+    const panelUi = new Ui(ctx, box, panel.name, Surface.glass(0));
+    panelUi.scroll(panel.scroll, panel.content);
+    panelUi.contextMenu(panel.menu, drag, menu => {
+      if (menu.menuItem('Bring to front', { icon: 'Layers' })) ctx.raiseLayer(layer);
+      if (menu.menuItem('Reset this panel', { icon: 'Window' })) {
+        panel.target = panel.home;
+        panel.scroll.jump(0, ctx.now());
+      }
+      if (menu.menuItem(animate.on ? 'Pause backdrop' : 'Play backdrop', { icon: animate.on ? 'Pause' : 'Play', shortcut: 'M' })) {
+        animate.toggle();
+      }
+      menu.separator();
+      if (menu.menuItem('Reset all panels', { icon: 'Trash', destructive: true })) resetPanels();
+    });
   });
 }
 
