@@ -1,6 +1,6 @@
 // Glass on WebGPU over a moving 2D canvas backdrop: a glass panel to drag with sliders, a switch
-// and a segmented control on it whose thumbs lift into lenses, a row of glass buttons, a tab bar
-// whose selection flows like a drop, a clear circle and two drops that fuse.
+// and a segmented control on it whose thumbs lift into lenses, a row of glass buttons with a menu
+// and tooltips, a tab bar whose selection flows like a drop, a clear circle and two drops that fuse.
 import { newKey } from '../src/adapt.ts';
 import { SpringRect, Tuning } from '../src/animation.ts';
 import { Rect, rect, vec2, Vec2 } from '../src/geometry.ts';
@@ -12,6 +12,7 @@ import { Context } from '../src/ui/context.ts';
 import { listen } from '../src/ui/dom.ts';
 import { Ui } from '../src/ui/ui.ts';
 import { Button } from '../src/widgets/button.ts';
+import { Popup } from '../src/widgets/popup.ts';
 import { ScrollArea } from '../src/widgets/scroll.ts';
 import { Segmented } from '../src/widgets/segmented.ts';
 import { Slider } from '../src/widgets/slider.ts';
@@ -64,14 +65,15 @@ const scenes = new Slider(1, { min: 1, max: SCENES, step: 1 });
 const animate = new Switch(true);
 const measureLabel = (label: string, size: number) => renderer.text.layout(label, { size, weight: 600 }).width;
 const PANELS = [Material.THICK, Material.REGULAR, Material.CLEAR];
-// One tab per backdrop, in step with the Backdrop slider, the Next backdrop button and the keys.
-const sceneTabs = new TabBar([
+const SCENE_LIST: readonly { icon: Icon; label: string }[] = [
   { icon: 'Sun', label: 'Glow' },
   { icon: 'Layers', label: 'Stripes' },
   { icon: 'Pencil', label: 'Text' },
   { icon: 'Palette', label: 'Colors' },
   { icon: 'Moon', label: 'Night' },
-]);
+];
+// One tab per backdrop, in step with the Backdrop slider, the Backdrop menu and the keys.
+const sceneTabs = new TabBar(SCENE_LIST);
 const panelKind = new Segmented(['Thick', 'Regular', 'Clear'], 0, measureLabel);
 // Shortcuts of the demo itself. Tab, Enter, Space and the arrows belong to the controls.
 addEventListener('keydown', event => {
@@ -154,7 +156,9 @@ let grab = Vec2.ZERO;
 const panelKey = newKey();
 
 // One of each kind over the backdrop, each with a real action.
-const nextScene = new Button('Next backdrop', { icon: 'Photo' });
+// Its label names the backdrop; the width fits the longest, so the row does not shift.
+const sceneMenu = new Button('Glow', { icon: 'Photo', minWidth: 122 });
+const scenePopup = new Popup(220);
 const pause = new Button('Pause', { kind: 'prominent', icon: 'Pause' });
 const reset = new Button('Reset panel', { kind: 'clear', icon: 'Window' });
 
@@ -218,9 +222,19 @@ function frame(now: number) {
   const row = new Ui(ctx, Rect.fromMinSize(vec2(0, height - 70 - theme.controlHeight / 2), vec2(width, theme.controlHeight)), 'buttons');
   row.spacing = 12;
   row.horizontal(r => {
-    if (r.button(nextScene)) scenes.value = scenes.value % SCENES + 1;
+    sceneMenu.label = SCENE_LIST[scenes.value - 1]!.label;
+    r.menuButton(sceneMenu, scenePopup, menu => {
+      SCENE_LIST.forEach(({ icon, label }, i) => {
+        if (menu.menuItem(label, { icon, shortcut: String(i + 1), checked: scenes.value === i + 1 })) {
+          scenes.value = i + 1;
+          scenePopup.open = false;
+        }
+      });
+    });
     if (r.button(pause)) animate.toggle();
+    r.tooltip(`${animate.on ? 'Pause' : 'Play'} the backdrop (M)`);
     if (r.button(reset)) panelTarget = PANEL_HOME;
+    r.tooltip('Move the panel back to where it started');
   }, 'center');
 
   paint.addGlass(Glass.of(Rect.fromCenterSize(vec2(width - 90, 90), vec2(72, 72)), Corner.CAPSULE, Material.CLEAR));
