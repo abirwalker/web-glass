@@ -24,6 +24,7 @@ import { lineOf, wrap, type TextArea } from '../widgets/text-area.ts';
 import { CHECK_BOX, CHECK_GAP, CHECK_ROW, type CheckFrame, type Checkbox, type RadioGroup } from '../widgets/checkbox.ts';
 import { popupPresence, type Popup } from '../widgets/popup.ts';
 import type { Sheet } from '../widgets/sheet.ts';
+import type { Toast } from '../widgets/toast.ts';
 import { BAR_INSET, BAR_REST, BAR_WIDTH, barEnds, type ScrollArea, type ScrollFrame } from '../widgets/scroll.ts';
 import type { Segmented } from '../widgets/segmented.ts';
 import { Slider } from '../widgets/slider.ts';
@@ -1297,6 +1298,113 @@ export class Ui {
       }
       return chosen;
     });
+  }
+
+  /**
+   * Draws the active pills of `toast` on the `toast` layer without stealing focus or blocking
+   * input outside the pills. Returns the id of a toast whose action button was clicked this frame,
+   * or `null`.
+   */
+  toast(toast: Toast): number | null {
+    const ctx = this.ctx;
+    const id = this.nextId();
+    const fr = toast.frame(ctx.screen, ctx.theme, ctx.now(), ctx.dt);
+    if (!fr.items.length) return null;
+    if (fr.moving) ctx.requestRepaint();
+    else if (fr.nextWake < Infinity) ctx.requestRepaintAfter(fr.nextWake);
+
+    const p = ctx.paint;
+    const glyphs = p.glyphs;
+    const textStyle: TextStyle = { size: ctx.theme.bodySize, weight: 500 };
+    const lineH = Math.ceil((glyphs?.layout('Hg', textStyle).height ?? ctx.theme.bodySize) * 1.2);
+    const measureText = (s: string) => (glyphs ? glyphs.layout(s, textStyle).width : s.length * 8);
+    const measureBtn = (label: string, size: number) => glyphs?.layout(label, { size, weight: 600 }).width ?? label.length * 7;
+
+    let acted: number | null = null;
+    ctx.withLayer(ctx.layer(id, 'toast'), () => {
+      const [oldClip, oldMask, oldOpacity] = [p.clip, p.mask, p.opacity];
+      p.clip = Rect.EVERYTHING;
+      p.mask = 0;
+
+      for (const item of fr.items) {
+        const padX = 16;
+        const padY = 10;
+        const iconW = item.icon ? 26 : 0;
+        const actionSize = item.action ? item.action.measure(ctx.theme, measureBtn) : null;
+        const closeSize = item.closeBtn ? item.closeBtn.measure(ctx.theme, () => 0) : null;
+        const trailingW = (actionSize ? actionSize.x + 10 : 0) + (closeSize ? closeSize.x + 8 : 0);
+        const maxPillW = Math.min(440, Math.max(ctx.screen.width() - 32, 160));
+        const maxTextW = Math.max(maxPillW - padX * 2 - iconW - trailingW, 80);
+        const lines = wrap(item.message, maxTextW, measureText).slice(0, 2);
+        let textW = 0;
+        for (const line of lines) textW = Math.max(textW, measureText(item.message.slice(line.start, line.end).trimEnd()));
+        const textH = Math.max(lines.length, 1) * lineH;
+        const wantW = Math.min(Math.max(padX * 2 + iconW + textW + trailingW, 120), maxPillW);
+        const wantH = Math.max(textH + padY * 2, (actionSize?.y ?? 0) + 12, (closeSize?.y ?? 0) + 12, 42);
+        if (toast.measure(item.id, vec2(wantW, wantH))) ctx.requestRepaint();
+
+        const corner = lines.length > 1 ? Corner.radius(22) : Corner.CAPSULE;
+        const glass = Glass.of(item.shape, corner, { ...ctx.theme.thick, shadowRadius: 20, shadowY: 8 }).withPresence(item.presence);
+        const surface = backdropSurface(ctx.adapter.prepare(item.key, glass, false));
+        p.addGlass(glass);
+
+        const drawPill = () => {
+          const pill = item.open ? ctx.interact(`${id}/${item.id}`, item.shape, 'hover') : null;
+          if (item.open) {
+            ctx.describe(`${id}/${item.id}/status`, item.shape, { role: 'status', label: item.message });
+          }
+
+          p.clip = item.shape.shrink(1);
+          p.opacity = item.show;
+          const cy = item.shape.center().y;
+          let x = item.shape.min.x + padX;
+          if (item.icon) {
+            p.icon(vec2(x + 9, cy), 18, item.icon, item.iconColor ?? surface.textColor());
+            x += iconW;
+          }
+          const textTop = cy - textH * 0.5;
+          for (let n = 0; n < lines.length; n++) {
+            const line = lines[n]!;
+            const text = item.message.slice(line.start, line.end).trimEnd();
+            if (glyphs && text) {
+              const l = glyphs.layout(text, textStyle);
+              p.text(vec2(x, textTop + n * lineH + (lineH - l.height) * 0.5), l, surface.textColor());
+            }
+          }
+
+          let right = item.shape.max.x - 10;
+          let childHovered = false;
+          if (item.closeBtn && closeSize) {
+            const box = Rect.fromMinSize(vec2(right - closeSize.x, cy - closeSize.y * 0.5), closeSize).snap(ctx.pixelsPerPoint);
+            const closeUi = new Ui(ctx, box, `${id}/${item.id}/close`, surface);
+            closeUi.clip = item.shape.shrink(1);
+            if (closeUi.name('Dismiss').drawButton(item.closeBtn, 1, undefined, box).clicked) toast.dismiss(item.id);
+            if (closeUi.lastResponse()?.hovered) childHovered = true;
+            right -= closeSize.x + 8;
+          }
+          if (item.action && actionSize) {
+            const box = Rect.fromMinSize(vec2(right - actionSize.x, cy - actionSize.y * 0.5), actionSize).snap(ctx.pixelsPerPoint);
+            const actionUi = new Ui(ctx, box, `${id}/${item.id}/action`, surface);
+            actionUi.clip = item.shape.shrink(1);
+            if (actionUi.drawButton(item.action, 1, undefined, box).clicked) {
+              acted = item.id;
+              toast.dismiss(item.id);
+            }
+            if (actionUi.lastResponse()?.hovered) childHovered = true;
+          }
+
+          toast.setHovered(item.id, Boolean(pill?.hovered) || childHovered);
+          p.clip = Rect.EVERYTHING;
+          p.opacity = 1;
+        };
+
+        if (item.open) drawPill();
+        else ctx.withInert(drawPill);
+      }
+
+      [p.clip, p.mask, p.opacity] = [oldClip, oldMask, oldOpacity];
+    });
+    return acted;
   }
 
   /** `icon` `size` points large, in the surface's text color unless `color` is given. */
