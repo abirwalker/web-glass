@@ -18,6 +18,7 @@ import type { Icon } from '../icon.ts';
 import type { ImageFit, Picture } from '../picture.ts';
 import type { ColorPicker } from '../widgets/color-picker.ts';
 import { applyPress } from '../widgets/press.ts';
+import type { NavList } from '../widgets/list.ts';
 import type { Alert } from '../widgets/alert.ts';
 import { Button, buttonContent } from '../widgets/button.ts';
 import type { ButtonGroup } from '../widgets/button-group.ts';
@@ -37,6 +38,11 @@ import { Switch } from '../widgets/switch.ts';
 import { drawTabBar, type TabBar } from '../widgets/tab-bar.ts';
 import type { AccessInfo } from './access.ts';
 import type { Context, Response, Sense, TextKind } from './context.ts';
+
+export interface SettingsRowOptions {
+  icon?: Icon;
+  color?: Color;
+}
 
 export type Align = 'start' | 'center' | 'end';
 
@@ -889,6 +895,96 @@ export class Ui {
     }
     this.focusRing(id, buttons, Corner.CAPSULE);
     return before !== value;
+  }
+
+  /** Selects on press. The whole list takes one place in the Tab order. */
+  navList(list: NavList): boolean {
+    const ctx = this.ctx;
+    ctx.claim(list, 'NavList');
+    const id = this.nextId();
+    const box = this.allocate(vec2(this.availableWidth(), list.height()));
+    const before = list.selected;
+    if (ctx.focused() === id) {
+      if (ctx.takeKey('ArrowUp')) list.selected--;
+      if (ctx.takeKey('ArrowDown')) list.selected++;
+    }
+    const rows = list.items.map((_, i) => {
+      const r = this.interact(id + '#' + i, list.row(box, i), 'press');
+      if (r.clicked) list.selected = i;
+      return r;
+    });
+    const selected = rows[list.selected]!.rect;
+    ctx.focusable(id, selected);
+    this.describe(id + '/group', box, { role: 'tablist', label: '', owns: rows.map(r => r.id) });
+    const p = ctx.paint;
+    const accent = ctx.theme.accent.lerp(Color.WHITE, 0.35 * this.surface.darkness());
+    const f = list.frame(box, ctx.theme, ctx.dt);
+    p.fill(f.highlight, Corner.CAPSULE, this.surface.strongFillColor());
+    rows.forEach(({ id, rect, hovered }, i) => {
+      const { label, icon } = list.items[i]!;
+      const active = i === list.selected;
+      ctx.describe(id, rect, { role: 'tab', label, checked: active });
+      const hover = ctx.animate(id + '/hover', hovered && !active ? 1 : 0, Tuning.SNAP);
+      const on = ctx.animate(id + '/on', active ? 1 : 0, Tuning.SNAP);
+      const cy = rect.center().y;
+      const ink = this.surface.textColor();
+      p.fill(rect, Corner.CAPSULE, this.surface.fillColor().fade(0.7 * hover));
+      p.icon(vec2(rect.min.x + 22, cy), 18, icon, ink.lerp(accent, on));
+      if (p.glyphs) {
+        const text = p.glyphs.layout(label, { size: ctx.theme.bodySize, weight: active ? 600 : 500 });
+        p.text(vec2(rect.min.x + 42, cy - text.height / 2), text, ink);
+      }
+    });
+    this.focusRing(id, selected, Corner.CAPSULE);
+    if (f.moving || before !== list.selected) ctx.requestRepaint();
+    return before !== list.selected;
+  }
+
+  /** The first trailing control inherits the title as its accessible name. */
+  settingsRow<R>(title: string, trailing: (row: Ui) => R, options: SettingsRowOptions = {}): R {
+    const ctx = this.ctx;
+    const id = this.nextId();
+    const rect = this.allocate(vec2(this.availableWidth(), 40));
+    const p = ctx.paint;
+    const cy = rect.center().y;
+    let x = rect.min.x;
+    if (options.icon) {
+      const tile = Rect.fromCenterSize(vec2(x + 14, cy), vec2(28, 28));
+      const color = options.color ?? ctx.theme.accent;
+      p.gradient(tile, 8, color.lerp(Color.WHITE, 0.14), color, vec2(0, 1));
+      p.icon(tile.center(), 17, options.icon, Color.WHITE);
+      x += 40;
+    }
+    const width = ctx.sizeOf(id)?.x ?? 0;
+    const start = Math.max(rect.min.x, rect.max.x - width);
+    const row = new Ui(ctx, new Rect(vec2(start, rect.min.y), rect.max), id, this.surface, { kind: 'horizontal', row: 40 });
+    row.clip = this.clip.intersect(rect);
+    row.spacing = this.spacing;
+    const out = trailing(row.name(title));
+    ctx.remember(id, row.used().size());
+    if (p.glyphs && start > x + 8) {
+      const text = p.glyphs.layout(title, { size: ctx.theme.bodySize });
+      const clip = p.clip;
+      p.clip = clip.intersect(new Rect(rect.min, vec2(start - 8, rect.max.y)));
+      p.text(vec2(x, cy - text.height / 2), text, this.surface.textColor());
+      p.clip = clip;
+    }
+    return out;
+  }
+
+  /** Groups a heading and its content on a single surface. */
+  section<R>(title: string, content: (ui: Ui) => R): R {
+    const id = this.nextId();
+    const size = this.ctx.sizeOf(id);
+    const box = this.allocate(vec2(this.availableWidth(), (size?.y ?? 0) + 24));
+    this.ctx.paint.fill(box, 16, this.surface.fillColor());
+    const inner = new Ui(this.ctx, new Rect(box.min.add(vec2(12, 12)), vec2(box.max.x - 12, this.maxRect.max.y)), id, this.surface);
+    inner.clip = this.clip;
+    inner.spacing = 6;
+    inner.label(title, { size: this.ctx.theme.bodySize + 1, weight: 600 });
+    const out = content(inner);
+    this.ctx.remember(id, inner.used().size());
+    return out;
   }
 
   /** Opens a color well and returns true when its RGB value changes. */

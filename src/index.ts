@@ -7,6 +7,7 @@
  */
 export { newKey } from './adapt.ts';
 export { Spring, Spring2d, SpringRect, Tuning, tuning } from './animation.ts';
+export { NavList, type NavItem } from './widgets/list.ts';
 export { ColorPicker } from './widgets/color-picker.ts';
 export { Color } from './color.ts';
 export { lerp, Rect, rect, smoothstep, Vec2, vec2 } from './geometry.ts';
@@ -20,7 +21,7 @@ export type { AccessAction, AccessHost, AccessInfo, AccessNode, Role } from './u
 export { Context, LONG_PRESS_WAIT, type ContextTrigger, type Key, type Order, type Response, type ScrollInput, type Sense, type TextHost, type TextInput, type TextKind } from './ui/context.ts';
 export { listen } from './ui/dom.ts';
 export { runFrames, type FrameLoop } from './ui/loop.ts';
-export { Ui, type Align, type MenuItemOptions } from './ui/ui.ts';
+export { Ui, type Align, type MenuItemOptions, type SettingsRowOptions } from './ui/ui.ts';
 export { Alert, type AlertAction, type AlertActionKind, type AlertFrame, type AlertOptions } from './widgets/alert.ts';
 export { Button, type ButtonFrame, type ButtonKind, type ButtonOptions, type ButtonSize } from './widgets/button.ts';
 export { ButtonGroup, type ButtonGroupItem } from './widgets/button-group.ts';
