@@ -13,6 +13,7 @@ import { Rect, vec2, type Vec2 } from '../geometry.ts';
 import { Corner, Glass, type Material } from '../material.ts';
 import type { Surface, Theme } from '../theme.ts';
 import { applyPress, Press } from './press.ts';
+import type { MeasureLabel } from './segmented.ts';
 
 /**
  * - `glass`: regular glass, or a fill on glass.
@@ -56,9 +57,6 @@ export interface ButtonFrame {
   /** Still animating: draw another frame. */
   readonly moving: boolean;
 }
-
-/** Gives the width of `label` at `size` points, semibold. */
-export type MeasureLabel = (label: string, size: number) => number;
 
 export class Button {
   label: string;
