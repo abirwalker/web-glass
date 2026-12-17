@@ -71,6 +71,8 @@ const SCENE_LIST: readonly { icon: Icon; label: string }[] = [
 // One tab per backdrop, in step with the Backdrop slider, the Backdrop menu and the keys.
 const sceneTabs = new TabBar(SCENE_LIST);
 const panelKind = new Segmented(['Thick', 'Regular', 'Clear'], 0, measureLabel);
+// Read from the materials themselves, so the table stays true when they are tuned.
+const PANEL_GLASS = PANELS.map((m, i) => [panelKind.labels[i]!, `${Math.round(m.blur)} pt`, `${m.saturation.toFixed(2)}×`]);
 const PANEL_CORNERS = [12, 20, 28, 36] as const;
 const panelCorners = new Select(['Sharp', 'Soft', 'Round', 'Extra round'], 2);
 const CYCLE = 8;
@@ -256,6 +258,8 @@ function panelContent(ui: Ui) {
     more.space(8);
     more.strong('Tab bar');
     more.name('Tab bar').radios(tabPlace);
+    more.space(8);
+    more.name('Panel glass').table(['Glass', 'Blur', 'Saturation'], PANEL_GLASS);
   });
   ui.space(8);
   if (ui.link('Abir Walker on GitHub')) open('https://github.com/abirwalker', '_blank', 'noopener');
