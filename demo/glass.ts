@@ -3,7 +3,7 @@
 // tooltips, a tab bar whose selection flows like a drop, a clear circle and two drops that fuse.
 import {
   Button, ButtonGroup, Checkbox, Context, Corner, Glass, glassShape, ICONS, listen, Material, newKey, Popup, RadioGroup, Rect, rect,
-  Renderer, ScrollArea, Segmented, Slider, SpringRect, Surface, Switch, TabBar, TextArea, TextField, Theme, Tuning, Ui, Vec2, vec2,
+  Renderer, runFrames, ScrollArea, Segmented, Slider, SpringRect, Surface, Switch, TabBar, TextArea, TextField, Theme, Tuning, Ui, Vec2, vec2,
   type Icon,
 } from '../src/index.ts';
 
@@ -40,7 +40,10 @@ function resize() {
   canvas.width = backdrop.width = Math.round(width * ppp);
   canvas.height = backdrop.height = Math.round(height * ppp);
 }
-addEventListener('resize', resize);
+addEventListener('resize', () => {
+  resize();
+  loop.wake();
+});
 resize();
 
 const theme = new Theme();
@@ -72,6 +75,7 @@ const stepScene = new ButtonGroup([{ icon: 'ChevronLeft', label: 'Previous backd
 addEventListener('keydown', event => {
   if (event.key >= '1' && event.key <= String(SCENES)) scenes.value = Number(event.key);
   if (event.key.toLowerCase() === 'm') animate.toggle();
+  loop.wake();
 });
 
 // Backdrops with sharp edges, fine text and strong color, so the bend, blur and rim read clearly.
@@ -249,9 +253,10 @@ const passInfo = document.querySelector<HTMLElement>('#passes')!;
 let shownPasses = -1;
 let clock = 0;
 function frame(now: number) {
-  ctx.adapter.apply(renderer.takeStats());
   theme.glassTint = tint.value;
   ctx.begin(vec2(width, height), ppp, now / 1000);
+  // The moving backdrop and the wait for the next one change with time, not with input.
+  if (animate.on || cycle.on) ctx.requestRepaint();
   const dt = ctx.dt;
   if (animate.on) clock += dt;
   const sceneBefore = scenes.value;
@@ -306,6 +311,5 @@ function frame(now: number) {
     shownPasses = passes;
     passInfo.textContent = `Glass drawn in ${passes} ${passes === 1 ? 'pass' : 'passes'}`;
   }
-  requestAnimationFrame(frame);
 }
-requestAnimationFrame(frame);
+const loop = runFrames(ctx, renderer, frame);
