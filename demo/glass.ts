@@ -3,7 +3,7 @@
 // tooltips, a tab bar whose selection flows like a drop, a clear circle and two drops that fuse.
 // The Photo backdrop is a picture the library draws itself, under the glass.
 import {
-  Alert, Button, ButtonGroup, Checkbox, Collapsing, Color, ColorPicker, Context, ContextMenu, Corner, Glass, glassShape, ICONS, listen, Material, NavList, newKey, Picture, Popup, RadioGroup, Rect, rect,
+  Alert, Button, ButtonGroup, Checkbox, Collapsing, Color, ColorPicker, Context, ContextMenu, Corner, FloatingWindow, Glass, glassShape, ICONS, listen, Material, NavList, newKey, Picture, Popup, RadioGroup, Rect, rect,
   Renderer, runFrames, ScrollArea, Segmented, Select, Sheet, Slider, SpringRect, Stepper, Surface, Switch, TabBar, TextArea, TextField, Theme, Toast, Tuning, Ui, Vec2, vec2,
   type Icon,
 } from '../src/index.ts';
@@ -184,6 +184,8 @@ const scenePopup = new Popup(220);
 const pause = new Button('Pause', { kind: 'prominent', icon: 'Pause' });
 const reset = new Button('Reset panels', { kind: 'clear', icon: 'Window' });
 const openSheet = new Button('Sheet', { kind: 'clear', icon: 'Layers' });
+const openShortcuts = new Button('Shortcuts', { kind: 'clear', icon: 'Info' });
+const shortcuts = new FloatingWindow('Shortcuts', { at: vec2(innerWidth / 2 - 140, 120), open: false, closable: true });
 const demoSheet = new Sheet({ title: 'Sheet options', width: 380 });
 const sheetPlacement = new Segmented(['Center', 'Bottom'], 0, measureLabel);
 const confirmResetBtn = new Button('Reset all panels', { kind: 'tinted', tint: Color.RED, icon: 'Trash' });
@@ -386,7 +388,14 @@ function frame(now: number) {
     r.tooltip('Move the panels back to where they started');
     if (r.button(openSheet)) demoSheet.open = true;
     r.tooltip('Open the modal sheet and alert demo');
+    if (r.button(openShortcuts)) shortcuts.open = !shortcuts.open;
+    r.tooltip('Show the keyboard shortcuts in a window you can drag');
   }, 'center');
+  ui.window(shortcuts, win => {
+    win.secondary('1 to 6: choose a backdrop');
+    win.secondary('M: pause or play the backdrop');
+    win.secondary('Double click this bar to fold the window.');
+  });
 
   paint.addGlass(Glass.of(Rect.fromCenterSize(vec2(width - 90, 90), vec2(72, 72)), Corner.CAPSULE, Material.CLEAR));
   // Two drops of one element fuse where they come close.
