@@ -26,6 +26,7 @@ import type { Segmented } from '../widgets/segmented.ts';
 import { Slider } from '../widgets/slider.ts';
 import { Switch } from '../widgets/switch.ts';
 import { drawTabBar, type TabBar } from '../widgets/tab-bar.ts';
+import type { AccessInfo } from './access.ts';
 import type { Context, Response, Sense, TextKind } from './context.ts';
 
 export type Align = 'start' | 'center' | 'end';
@@ -69,8 +70,11 @@ export class Ui {
   private cursor: Vec2;
   private content: Rect;
   private auto = 0;
+  // Text has ids of its own, so text that shows only now and then does not move the controls'.
+  private texts = 0;
   private first = true;
   private last: Response | null = null;
+  private pendingName: string | null = null;
 
   constructor(ctx: Context, maxRect: Rect, id = 'ui', surface?: Surface, dir: Dir = { kind: 'vertical' }) {
     this.ctx = ctx;
@@ -81,6 +85,21 @@ export class Ui {
     this.dir = dir;
     this.cursor = maxRect.min;
     this.content = Rect.fromMinSize(maxRect.min, vec2(0, 0));
+  }
+
+  /**
+   * Names the next control for screen readers, for a control that shows no label of its own, such
+   * as a slider under a heading: `ui.name('Volume').slider(volume)`.
+   */
+  name(label: string): this {
+    this.pendingName = label;
+    return this;
+  }
+
+  /** Describes control `id` for screen readers, by the name given to {@link Ui.name} if there is one. */
+  describe(id: string, rect: Rect, info: AccessInfo) {
+    this.ctx.describe(id, rect, this.pendingName === null ? info : { ...info, label: this.pendingName });
+    this.pendingName = null;
   }
 
   /** An id for the next control, stable as long as the layout adds the same things in the same order. */
@@ -183,10 +202,10 @@ export class Ui {
   label(text: string, style: Partial<TextStyle> = {}, color?: Color): Rect {
     const glyphs = this.ctx.paint.glyphs;
     const st: TextStyle = { size: this.ctx.theme.bodySize, ...style };
-    if (!glyphs) return this.allocate(vec2(0, st.size));
-    const l = glyphs.layout(text, st);
-    const r = this.allocate(vec2(l.width, l.height));
-    this.ctx.paint.text(r.min, l, color ?? this.surface.textColor());
+    const l = glyphs?.layout(text, st);
+    const r = this.allocate(l ? vec2(l.width, l.height) : vec2(0, st.size));
+    if (l) this.ctx.paint.text(r.min, l, color ?? this.surface.textColor());
+    this.ctx.describe(`${this.id}/text${++this.texts}`, r, { role: 'text', label: text });
     return r;
   }
   /** Less important text. */
@@ -209,7 +228,7 @@ export class Ui {
    * `false` when an item is chosen. Returns what `f` returned, or `undefined` while it is closed.
    */
   menuButton<R>(button: Button, popup: Popup, f: (ui: Ui) => R): R | undefined {
-    const b = this.drawButton(button, 1 - popupPresence(popup.progress()));
+    const b = this.drawButton(button, 1 - popupPresence(popup.progress()), popup.open);
     if (b.clicked) popup.open = true;
     return this.popup(popup, b.rect, f);
   }
@@ -221,6 +240,8 @@ export class Ui {
     const id = this.nextId();
     const r = this.interact(id, rect, 'click');
     ctx.focusable(id, rect);
+    const role = options.checked === undefined ? 'menuitem' : 'menuitemcheckbox';
+    this.describe(id, rect, { role, label, checked: options.checked });
     const hover = ctx.animate(id, r.hovered ? 1 : 0, Tuning.SNAP);
     const p = ctx.paint;
     p.fill(rect, MENU_ITEM_CORNER, this.surface.fillColor().fade(hover));
@@ -251,13 +272,14 @@ export class Ui {
 
   // Draws `button` with its surface and label at opacity `fade`, so a menu button can hand its
   // glass over to its menu. Returns where its surface was drawn.
-  private drawButton(button: Button, fade: number): { clicked: boolean; rect: Rect } {
+  private drawButton(button: Button, fade: number, expanded?: boolean): { clicked: boolean; rect: Rect } {
     const glyphs = this.ctx.paint.glyphs;
     const measure = (label: string, size: number) => glyphs?.layout(label, { size, weight: 600 }).width ?? 0;
     const rect = this.allocate(button.measure(this.ctx.theme, measure));
     const id = this.nextId();
     const r = this.interact(id, rect, 'click');
     this.ctx.focusable(id, rect);
+    this.describe(id, rect, { role: 'button', label: button.label || (button.icon ?? ''), expanded });
     if (r.pointer) button.pointer(r.pointer);
     if (r.pressed && r.pointer) button.press(r.pointer);
     if (r.released && r.pointer) button.release(r.pointer);
@@ -278,7 +300,7 @@ export class Ui {
   /** Adds `box` with its label and returns `true` when it flipped. */
   checkbox(box: Checkbox): boolean {
     const before = box.on;
-    this.checkRow(box.label, (r, rect) => {
+    this.checkRow(box.label, { role: 'checkbox', label: box.label, checked: box.on }, (r, rect) => {
       if (r.pointer) box.pointer(r.pointer, r.hovered);
       if (r.pressed && r.pointer) box.press(r.pointer);
       if (r.released && r.pointer) box.release(r.pointer, r.hovered);
@@ -294,7 +316,7 @@ export class Ui {
     this.vertical(this.availableWidth(), col => {
       col.spacing = 4;
       group.labels.forEach((label, i) => {
-        col.checkRow(label, (r, rect) => {
+        col.checkRow(label, { role: 'radio', label, checked: group.selected === i }, (r, rect) => {
           if (r.pointer) group.pointer(i, r.pointer, r.hovered);
           if (r.pressed && r.pointer) group.press(i, r.pointer);
           if (r.released && r.pointer) group.release(i, r.pointer, r.hovered);
@@ -307,7 +329,7 @@ export class Ui {
   }
 
   // A box and its label in a row, clickable as a whole; `step` routes input and steps the box.
-  private checkRow(label: string, step: (r: Response, rect: Rect) => CheckFrame) {
+  private checkRow(label: string, info: AccessInfo, step: (r: Response, rect: Rect) => CheckFrame) {
     const ctx = this.ctx;
     const glyphs = ctx.paint.glyphs;
     const l = glyphs?.layout(label, { size: ctx.theme.bodySize }) ?? null;
@@ -315,6 +337,7 @@ export class Ui {
     const id = this.nextId();
     const r = this.interact(id, rect, 'click');
     ctx.focusable(id, rect);
+    this.describe(id, rect, info);
     const f = step(r, rect);
     const p = ctx.paint;
     if (f.fill) p.fill(f.box, f.corner, f.fill);
@@ -346,6 +369,7 @@ export class Ui {
       const r = Rect.fromMinSize(vec2(rect.min.x + cell * i, rect.min.y), vec2(cell, h));
       const res = this.interact(`${id}/${i}`, r, 'click');
       ctx.focusable(res.id, r);
+      this.describe(res.id, r, { role: 'button', label: item.label });
       const effect = group.presses[i]!;
       if (res.pointer) effect.move(res.pointer, res.hovered);
       if (res.pressed && res.pointer) effect.down(res.pointer);
@@ -383,7 +407,10 @@ export class Ui {
     const ctx = this.ctx;
     const height = options.height ?? 6;
     const rect = this.allocate(vec2(Math.min(Math.max(this.availableWidth(), 60), 460), height));
-    const v = ctx.animate(this.nextId(), Math.min(Math.max(value, 0), 1), tuning(0.5, 1));
+    const id = this.nextId();
+    const shown = Math.min(Math.max(value, 0), 1);
+    this.describe(id, rect, { role: 'progressbar', label: '', value: shown, min: 0, max: 1 });
+    const v = ctx.animate(id, shown, tuning(0.5, 1));
     const p = ctx.paint;
     p.fill(rect, Corner.CAPSULE, options.track ?? this.surface.strongFillColor());
     if (v > 0.0005) {
@@ -404,6 +431,7 @@ export class Ui {
     const id = this.nextId();
     const r = this.interact(id, rect, 'click');
     ctx.focusable(id, rect);
+    this.describe(id, rect, { role: 'link', label });
     const under = ctx.animate(id, r.hovered ? 1 : 0, Tuning.SNAP);
     const c = ctx.theme.accent;
     const p = ctx.paint;
@@ -427,6 +455,7 @@ export class Ui {
     const id = this.nextId();
     const r = this.interact(id, rect, 'drag', field.password ? 'password' : 'line');
     ctx.focusable(id, rect);
+    this.describe(id, rect, { role: 'textbox', label: field.placeholder, text: field.password ? '' : field.text });
     const now = ctx.now();
     const before = { text: field.text, anchor: field.anchor, caret: field.caret };
     if (r.pressed) ctx.setFocus(id);
@@ -534,6 +563,7 @@ export class Ui {
     // Registered after the control, so a finger scrolls the lines while a mouse selects them.
     const finger = ctx.scrollArea(`${id}/scroll`, rect, this.clip);
     ctx.focusable(id, rect);
+    this.describe(id, rect, { role: 'textbox', label: area.placeholder, text: area.text, multiline: true });
     const now = ctx.now();
     const before = { text: area.text, anchor: area.anchor, caret: area.caret };
     if (r.pressed || finger.pressed) ctx.setFocus(id);
@@ -687,6 +717,21 @@ export class Ui {
     ctx.editText(id, text.text, text.anchor, text.caret, caret, kind);
   }
 
+  // Describes the parts of a control that picks one of `labels`, side by side in `rect`, and
+  // picks the one a screen reader clicks.
+  private describeParts(id: string, rect: Rect, labels: readonly string[], pick: (i: number) => void, selected: () => number, role: 'radio' | 'tab' = 'radio') {
+    // Each part reads by its own label, so a name given to the whole goes unused.
+    this.pendingName = null;
+    labels.forEach((_, i) => {
+      if (this.ctx.takeAccessClick(`${id}#${i}`)) pick(i);
+    });
+    const w = rect.width() / labels.length;
+    labels.forEach((label, i) => {
+      const r = Rect.fromMinSize(vec2(rect.min.x + w * i, rect.min.y), vec2(w, rect.height()));
+      this.ctx.describe(`${id}#${i}`, r, { role, label, checked: i === selected() });
+    });
+  }
+
   /** Adds `slider` across the available width and returns `true` when its value changed. */
   slider(slider: Slider): boolean {
     const rect = this.allocate(vec2(this.availableWidth(), Slider.height(this.ctx.theme, slider.scale)));
@@ -694,6 +739,9 @@ export class Ui {
     const r = this.interact(id, rect, 'drag');
     this.ctx.focusable(id, rect);
     const before = slider.value;
+    const set = this.ctx.takeAccessValue(id);
+    if (set !== null) slider.value = Math.min(Math.max(set, slider.min), slider.max);
+    this.describe(id, rect, { role: 'slider', label: '', value: slider.value, min: slider.min, max: slider.max, step: slider.step ?? undefined });
     if (r.pressed && r.pointer) slider.press(r.pointer.x);
     if (r.held && r.pointer) slider.drag(r.pointer.x);
     if (r.released) slider.release();
@@ -719,6 +767,8 @@ export class Ui {
     const r = this.interact(id, rect.expand(4), 'drag');
     this.ctx.focusable(id, rect);
     const before = toggle.on;
+    if (this.ctx.takeAccessClick(id)) toggle.toggle();
+    this.describe(id, rect, { role: 'switch', label: '', checked: toggle.on });
     if (r.pressed && r.pointer) toggle.press(r.pointer.x);
     if (r.held && r.pointer) toggle.drag(r.pointer.x);
     if (r.released) toggle.release(r.pointer?.x ?? rect.center().x);
@@ -742,6 +792,7 @@ export class Ui {
     const r = this.interact(id, rect, 'drag');
     this.ctx.focusable(id, rect);
     const before = control.selected;
+    this.describeParts(id, rect, control.labels, i => (control.selected = i), () => control.selected);
     if (r.pressed && r.pointer) control.press(r.pointer.x);
     if (r.held && r.pointer) control.drag(r.pointer.x);
     if (r.released) control.release(r.pointer?.x ?? rect.center().x);
@@ -779,6 +830,7 @@ export class Ui {
     const r = this.interact(id, rect, 'drag');
     this.ctx.focusable(id, rect);
     const before = bar.selected;
+    this.describeParts(id, rect, bar.tabs.map(t => t.label), i => (bar.selected = i), () => bar.selected, 'tab');
     if (r.pressed && r.pointer) bar.down(r.pointer);
     if (r.held && r.pointer) bar.move(r.pointer);
     if (r.released && r.pointer) bar.up(r.pointer);

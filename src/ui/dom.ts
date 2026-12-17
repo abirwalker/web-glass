@@ -1,9 +1,11 @@
 /**
- * Feeds a canvas's pointer events and the page's keys to a {@link Context}, and gives its text
- * fields a hidden native input to type into. Positions are in CSS pixels from the canvas's top
+ * Feeds a canvas's pointer events and the page's keys to a {@link Context}, gives its text
+ * fields a hidden native input to type into, and mirrors its controls as elements for screen
+ * readers. Positions are in CSS pixels from the canvas's top
  * left, which are the context's points.
  */
 import { vec2, type Rect } from '../geometry.ts';
+import type { AccessHost, AccessNode } from './access.ts';
 import type { Context, TextHost, TextKind } from './context.ts';
 
 /**
@@ -63,7 +65,9 @@ class InputHost implements TextHost {
   private setUp(i: HTMLElement, lines: boolean) {
     const ctx = this.ctx;
     i.spellcheck = false;
+    // Read only while it edits, when the mirror has given it the text box's name.
     i.setAttribute('aria-hidden', 'true');
+    i.addEventListener('focus', () => i.removeAttribute('aria-hidden'));
     // 16 px keeps phones from zooming into it.
     Object.assign(i.style, {
       position: 'fixed', left: '0', top: '0', width: '1px', height: '16px', padding: '0', border: '0',
@@ -87,6 +91,7 @@ class InputHost implements TextHost {
       setTimeout(this.report);
     });
     i.addEventListener('blur', e => {
+      i.setAttribute('aria-hidden', 'true');
       // Leaving the window keeps the control focused for when it comes back, and so does a move
       // to the other element, from a text field to a text area.
       if (document.hasFocus() && e.relatedTarget !== this.input && e.relatedTarget !== this.area) ctx.textBlur();
@@ -111,10 +116,137 @@ class InputHost implements TextHost {
   };
 }
 
+/**
+ * Mirrors the controls as see-through elements over the canvas, each where its control is drawn,
+ * so a screen reader reads them, a finger exploring the screen finds them, and what the reader
+ * does to them comes back to the controls.
+ */
+class AccessMirror implements AccessHost {
+  readonly root = document.createElement('div');
+  private readonly elements = new Map<string, { el: HTMLElement; role: string }>();
+  private focus: string | null = null;
+  private readonly canvas: HTMLCanvasElement;
+  private readonly ctx: Context;
+  private readonly host: InputHost;
+
+  constructor(canvas: HTMLCanvasElement, ctx: Context, host: InputHost) {
+    this.canvas = canvas;
+    this.ctx = ctx;
+    this.host = host;
+    // Opacity 0 rather than hidden, which would take the elements out of what a screen reader reads.
+    Object.assign(this.root.style, { position: 'fixed', overflow: 'hidden', opacity: '0', pointerEvents: 'none' });
+    canvas.after(this.root);
+  }
+
+  update(nodes: readonly AccessNode[], focus: string | null, byKey: boolean) {
+    const c = this.canvas.getBoundingClientRect();
+    setStyle(this.root, { left: `${c.left}px`, top: `${c.top}px`, width: `${c.width}px`, height: `${c.height}px` });
+    const seen = new Set<string>();
+    let before: Element | null = null;
+    for (const n of nodes) {
+      seen.add(n.id);
+      const el = this.element(n);
+      // Kept in reading order, moving only what is out of place.
+      const next: Element | null = before ? before.nextElementSibling : this.root.firstElementChild;
+      if (next !== el) this.root.insertBefore(el, next);
+      before = el;
+      this.fill(el, n);
+    }
+    for (const [id, { el }] of this.elements) {
+      if (seen.has(id)) continue;
+      el.remove();
+      this.elements.delete(id);
+    }
+    // A control described in parts, such as a tab bar, takes focus as a whole: its chosen part reads.
+    const node = nodes.find(n => n.id === focus) ?? nodes.find(n => n.checked && n.id.startsWith(`${focus}#`));
+    // A text box reads through the hidden input that edits it, which is focused already.
+    if (node?.role === 'textbox') this.host.element(node.multiline ? 'lines' : 'line').ariaLabel = node.label;
+    const moved = focus !== this.focus;
+    this.focus = focus;
+    if (moved && byKey && node && node.role !== 'textbox') this.elements.get(node.id)?.el.focus({ preventScroll: true });
+  }
+
+  remove() {
+    this.root.remove();
+  }
+
+  // The element of `n`, made again when its role changes.
+  private element(n: AccessNode): HTMLElement {
+    const known = this.elements.get(n.id);
+    if (known && known.role === n.role) return known.el;
+    known?.el.remove();
+    const id = n.id;
+    const ctx = this.ctx;
+    let el: HTMLElement;
+    if (n.role === 'slider') {
+      const input = document.createElement('input');
+      input.type = 'range';
+      input.addEventListener('input', () => ctx.accessAction(id, { kind: 'set', value: Number(input.value) }));
+      el = input;
+    } else if (n.role === 'text' || n.role === 'progressbar') {
+      el = document.createElement('div');
+    } else {
+      el = document.createElement(n.role === 'textbox' ? 'div' : 'button');
+      el.tabIndex = -1;
+      el.addEventListener('click', () => ctx.accessAction(id, { kind: n.role === 'textbox' ? 'focus' : 'click' }));
+    }
+    if (n.role !== 'text' && n.role !== 'slider' && n.role !== 'button') el.setAttribute('role', n.role);
+    const whole = id.split('#')[0]!;
+    el.addEventListener('focus', () => {
+      if (this.focus !== whole) ctx.accessAction(whole, { kind: 'focus' });
+    });
+    Object.assign(el.style, { position: 'absolute', margin: '0', padding: '0', border: '0', overflow: 'hidden', whiteSpace: 'nowrap' });
+    this.elements.set(id, { el, role: n.role });
+    return el;
+  }
+
+  // Brings `el` up to date with `n`, writing only what changed.
+  private fill(el: HTMLElement, n: AccessNode) {
+    const r = n.rect;
+    setStyle(el, { left: `${r.min.x}px`, top: `${r.min.y}px`, width: `${r.width()}px`, height: `${r.height()}px` });
+    if (el instanceof HTMLInputElement) {
+      setAttr(el, 'min', String(n.min ?? 0));
+      setAttr(el, 'max', String(n.max ?? 1));
+      setAttr(el, 'step', n.step === undefined ? 'any' : String(n.step));
+      if (el.value !== String(n.value)) el.value = String(n.value ?? 0);
+      setAttr(el, 'aria-label', n.label || null);
+      // A smooth slider from 0 to 1 is a fraction, which reads better as a percentage.
+      const fraction = n.step === undefined && (n.min ?? 0) === 0 && (n.max ?? 1) === 1;
+      setAttr(el, 'aria-valuetext', fraction ? `${Math.round((n.value ?? 0) * 100)}%` : null);
+      return;
+    }
+    const text = n.role === 'textbox' ? (n.text ?? '') : n.label;
+    if (el.textContent !== text) el.textContent = text;
+    setAttr(el, 'aria-label', n.role === 'textbox' || (n.role === 'progressbar' && n.label) ? n.label || null : null);
+    const checks = n.role === 'checkbox' || n.role === 'radio' || n.role === 'switch' || n.role === 'menuitemcheckbox';
+    setAttr(el, 'aria-checked', checks ? String(!!n.checked) : null);
+    setAttr(el, 'aria-selected', n.role === 'tab' ? String(!!n.checked) : null);
+    setAttr(el, 'aria-expanded', n.expanded === undefined ? null : String(n.expanded));
+    setAttr(el, 'aria-multiline', n.multiline ? 'true' : null);
+    if (n.role === 'progressbar') {
+      setAttr(el, 'aria-valuemin', '0');
+      setAttr(el, 'aria-valuemax', '100');
+      setAttr(el, 'aria-valuenow', String(Math.round((n.value ?? 0) * 100)));
+    }
+  }
+}
+
+function setStyle(el: HTMLElement, style: Record<string, string>) {
+  for (const [k, v] of Object.entries(style)) if (el.style.getPropertyValue(k) !== v) el.style.setProperty(k, v);
+}
+
+function setAttr(el: Element, name: string, value: string | null) {
+  if (value === null) {
+    if (el.hasAttribute(name)) el.removeAttribute(name);
+  } else if (el.getAttribute(name) !== value) el.setAttribute(name, value);
+}
+
 /** Starts listening and returns a function that stops. */
 export function listen(canvas: HTMLCanvasElement, ctx: Context): () => void {
   const host = new InputHost(canvas, ctx);
   ctx.textHost = host;
+  const mirror = new AccessMirror(canvas, ctx, host);
+  ctx.accessHost = mirror;
   const at = (e: MouseEvent) => {
     const r = canvas.getBoundingClientRect();
     return vec2(e.clientX - r.left, e.clientY - r.top);
@@ -165,6 +297,8 @@ export function listen(canvas: HTMLCanvasElement, ctx: Context): () => void {
     canvas.removeEventListener('wheel', wheel);
     removeEventListener('keydown', key);
     host.remove();
+    mirror.remove();
     if (ctx.textHost === host) ctx.textHost = null;
+    if (ctx.accessHost === mirror) ctx.accessHost = null;
   };
 }

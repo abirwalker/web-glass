@@ -8,6 +8,7 @@
  * or shown last is on top. Within a layer the control registered last wins, so registering in
  * drawing order puts what is on top first.
  */
+import type { AccessAction, AccessHost, AccessInfo, AccessNode } from './access.ts';
 import { Adapter } from '../adapt.ts';
 import { Spring, type Tuning } from '../animation.ts';
 import { Rect, Vec2 } from '../geometry.ts';
@@ -112,6 +113,8 @@ export class Context {
   readonly adapter = new Adapter();
   /** Where text fields type. Set by {@link listen}; without one, they show their text but take none. */
   textHost: TextHost | null = null;
+  /** Where screen readers read the controls. Set by {@link listen}; without one, controls describe nothing. */
+  accessHost: AccessHost | null = null;
   /** Seconds since the last frame, at most 1/24 so a long pause is not one huge step. */
   dt = 1 / 60;
   pixelsPerPoint = 1;
@@ -129,6 +132,9 @@ export class Context {
   private wheelDelta = Vec2.ZERO;
   private origin = Vec2.ZERO;
   private presses = 0;
+  private nodes: (AccessNode & { layer: number })[] = [];
+  private actions = new Map<string, AccessAction>();
+  private readerFocus: string | null = null;
   private lastPress = -Infinity;
   private touch = false;
   private keys: { key: Key; shift: boolean }[] = [];
@@ -256,6 +262,13 @@ export class Context {
     this.revealing = false;
     this.revealRect = null;
     if (this.editing) this.editing.seen = false;
+    // Focus from a screen reader is shown and scrolled to as focus from the keyboard is.
+    if (this.readerFocus !== null) {
+      this.focus = this.readerFocus;
+      this.focusByKey = true;
+      this.revealing = true;
+      this.readerFocus = null;
+    }
     for (let i = this.keys.findIndex(k => k.key === 'Tab'); i >= 0; i = this.keys.findIndex(k => k.key === 'Tab')) {
       this.moveFocus(this.keys[i]!.shift ? -1 : 1);
       this.keys.splice(i, 1);
@@ -264,6 +277,28 @@ export class Context {
     this.focusSeen = false;
     this.current = this.layer('content', 'content');
     this.paint.layer = this.current;
+  }
+
+  /** Tells assistive technology what control `id` at `rect` is. Call it every frame the control shows. */
+  describe(id: string, rect: Rect, info: AccessInfo) {
+    if (this.accessHost) this.nodes.push({ ...info, id, rect, layer: this.current });
+  }
+  /** A screen reader acted on control `id`. The control sees it in the next frame. */
+  accessAction(id: string, action: AccessAction) {
+    this.queued.push({ kind: 'access', id, action });
+  }
+  /** Takes a screen reader's click on `id`, for a part of a control that is not registered itself, such as a tab. */
+  takeAccessClick(id: string): boolean {
+    if (this.actions.get(id)?.kind !== 'click') return false;
+    this.actions.delete(id);
+    return true;
+  }
+  /** Takes the value a screen reader set on `id`, such as a slider's. */
+  takeAccessValue(id: string): number | null {
+    const a = this.actions.get(id);
+    if (a?.kind !== 'set') return null;
+    this.actions.delete(id);
+    return a.value;
   }
 
   /** Ends the frame, and puts what was drawn in layer order. */
@@ -278,6 +313,13 @@ export class Context {
     const shown = [...this.layers.keys()].filter(i => this.layers[i]!.used === this.frameNo);
     shown.sort((a, b) => this.compareLayers(a, b) || a - b);
     this.paint.order(shown);
+    if (this.accessHost) {
+      // Read in the order they are seen: a layer in front, such as a menu, after what is under it.
+      const rank = new Map(shown.map((l, i) => [l, i]));
+      const nodes = this.nodes.map((n, i) => ({ n, i })).sort((a, b) => (rank.get(a.n.layer) ?? 0) - (rank.get(b.n.layer) ?? 0) || a.i - b.i);
+      this.accessHost.update(nodes.map(({ n }) => n), this.focus, this.focusByKey);
+    }
+    this.nodes = [];
     if (this.frameNo % 600 === 0) {
       for (const [id, s] of this.springs) if (this.frameNo - s.frame > 600) this.springs.delete(id);
     }
@@ -371,10 +413,11 @@ export class Context {
     const held = this.active === id && (this.down || this.releasedNow);
     const focused = this.focus === id;
     const keyClick = focused && this.focusByKey && (sense === 'click' || sense === 'press') && (this.takeKey('Enter') || this.takeKey('Space'));
+    const accessClick = (sense === 'click' || sense === 'press') && this.takeAccessClick(id);
     const pointerClick = sense === 'press' ? held && this.pressedNow : sense !== 'hover' && held && this.releasedNow && hovered;
     // The app reacts to a click after this frame has drawn what it showed before, so the next
     // frame has to follow without waiting for more input.
-    if (pointerClick || keyClick || (held && this.releasedNow)) this.repaint = true;
+    if (pointerClick || keyClick || accessClick || (held && this.releasedNow)) this.repaint = true;
     return {
       id,
       rect,
@@ -382,7 +425,7 @@ export class Context {
       held: held && this.down,
       pressed: held && this.pressedNow,
       released: held && this.releasedNow,
-      clicked: pointerClick || keyClick,
+      clicked: pointerClick || keyClick || accessClick,
       focused,
       delta: held ? this.delta : Vec2.ZERO,
       pointer: this.pointerAt,
@@ -534,6 +577,7 @@ export class Context {
     this.pressedNow = false;
     this.releasedNow = false;
     this.keys = [];
+    this.actions.clear();
     this.wheelDelta = Vec2.ZERO;
     const before = this.pointerAt;
     for (const e of this.queued) {
@@ -573,6 +617,10 @@ export class Context {
         case 'text':
           if (this.editing) this.typed = { id: this.editing.id, value: e.value, anchor: e.anchor, caret: e.caret };
           break;
+        case 'access':
+          if (e.action.kind === 'focus') this.readerFocus = e.id;
+          else this.actions.set(e.id, e.action);
+          break;
         case 'textBlur':
           if (this.editing && this.focus === this.editing.id) this.focus = null;
       }
@@ -588,7 +636,8 @@ type Event =
   | { readonly kind: 'wheel'; readonly delta: Vec2; readonly p: Vec2 }
   | { readonly kind: 'cancel' | 'textBlur' }
   | { readonly kind: 'text'; readonly value: string; readonly anchor: number; readonly caret: number }
-  | { readonly kind: 'key'; readonly key: Key; readonly shift: boolean };
+  | { readonly kind: 'key'; readonly key: Key; readonly shift: boolean }
+  | { readonly kind: 'access'; readonly id: string; readonly action: AccessAction };
 
 // DOM key names to the keys the context handles.
 const KEYS: Record<string, Key> = {
