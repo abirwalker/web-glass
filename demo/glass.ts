@@ -12,6 +12,8 @@ import { Context } from '../src/ui/context.ts';
 import { listen } from '../src/ui/dom.ts';
 import { Ui } from '../src/ui/ui.ts';
 import { Button } from '../src/widgets/button.ts';
+import { ButtonGroup } from '../src/widgets/button-group.ts';
+import { Checkbox, RadioGroup } from '../src/widgets/checkbox.ts';
 import { Popup } from '../src/widgets/popup.ts';
 import { ScrollArea } from '../src/widgets/scroll.ts';
 import { Segmented } from '../src/widgets/segmented.ts';
@@ -75,6 +77,11 @@ const SCENE_LIST: readonly { icon: Icon; label: string }[] = [
 // One tab per backdrop, in step with the Backdrop slider, the Backdrop menu and the keys.
 const sceneTabs = new TabBar(SCENE_LIST);
 const panelKind = new Segmented(['Thick', 'Regular', 'Clear'], 0, measureLabel);
+const CYCLE = 8;
+const cycle = new Checkbox(`Change backdrop every ${CYCLE} seconds`);
+let cycled = 0;
+const tabPlace = new RadioGroup(['Top', 'Bottom']);
+const stepScene = new ButtonGroup([{ icon: 'ChevronLeft', label: 'Previous backdrop' }, { icon: 'ChevronRight', label: 'Next backdrop' }]);
 // Shortcuts of the demo itself. Tab, Enter, Space and the arrows belong to the controls.
 addEventListener('keydown', event => {
   if (event.key >= '1' && event.key <= String(SCENES)) scenes.value = Number(event.key);
@@ -193,6 +200,15 @@ function panelContent(ui: Ui) {
   ui.strong('Panel');
   ui.segmented(panelKind);
   ui.space(8);
+  ui.checkbox(cycle);
+  ui.progress(cycle.on ? cycled / CYCLE : 0);
+  ui.space(8);
+  ui.strong('Tab bar');
+  ui.radios(tabPlace);
+  ui.space(8);
+  if (ui.link('Abir Walker on GitHub')) open('https://github.com/abirwalker', '_blank', 'noopener');
+  if (ui.link('rust-glass on GitHub')) open('https://github.com/MasterKPG/rust-glass', '_blank', 'noopener');
+  ui.space(8);
   heading(ui, 'Icons', `${iconNames.length}`);
   for (const [icon, name] of iconNames) {
     ui.horizontal(row => {
@@ -212,12 +228,13 @@ function frame(now: number) {
   ctx.begin(vec2(width, height), ppp, now / 1000);
   const dt = ctx.dt;
   if (animate.on) clock += dt;
+  const sceneBefore = scenes.value;
   drawBackdrop(clock);
   const paint = ctx.paint;
   const ui = new Ui(ctx, ctx.screen, 'demo');
 
   if (!sceneTabs.isHeld()) sceneTabs.selected = scenes.value - 1;
-  if (ui.tabBar(sceneTabs, vec2(width / 2, 52))) scenes.value = sceneTabs.selected + 1;
+  if (ui.tabBar(sceneTabs, vec2(width / 2, tabPlace.selected === 0 ? 52 : height - 136))) scenes.value = sceneTabs.selected + 1;
   pause.label = pause.icon = animate.on ? 'Pause' : 'Play';
   const row = new Ui(ctx, Rect.fromMinSize(vec2(0, height - 70 - theme.controlHeight / 2), vec2(width, theme.controlHeight)), 'buttons');
   row.spacing = 12;
@@ -231,6 +248,8 @@ function frame(now: number) {
         }
       });
     });
+    const step = r.buttonGroup(stepScene);
+    if (step !== null) scenes.value = (scenes.value + (step === 0 ? SCENES - 2 : 0)) % SCENES + 1;
     if (r.button(pause)) animate.toggle();
     r.tooltip(`${animate.on ? 'Pause' : 'Play'} the backdrop (M)`);
     if (r.button(reset)) panelTarget = PANEL_HOME;
@@ -259,6 +278,12 @@ function frame(now: number) {
   paint.addGlass(panelGlass);
   new Ui(ctx, box, 'panel', Surface.glass(0)).scroll(panelScroll, panelContent);
   ctx.end();
+  // A backdrop picked by hand starts the wait again.
+  cycled = cycle.on && scenes.value === sceneBefore ? cycled + dt : 0;
+  if (cycled >= CYCLE) {
+    scenes.value = scenes.value % SCENES + 1;
+    cycled = 0;
+  }
 
   renderer.render(backdrop, paint, { ppp });
   const passes = renderer.passes();
