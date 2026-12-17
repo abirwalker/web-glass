@@ -172,12 +172,28 @@ class AccessMirror implements AccessHost {
       before = el;
       this.fill(el, n);
     }
-    // Groups own their parts by element id, so the mirror stays flat and in reading order.
+    // Groups own their parts via aria-owns; a combobox points at its open listbox via aria-controls.
     for (const n of nodes) {
-      if (!n.owns) continue;
-      const ids = n.owns.map(id => this.elements.get(id)?.el.id).filter(id => !!id);
-      setAttr(this.elements.get(n.id)!.el, 'aria-owns', ids.join(' ') || null);
+      const el = this.elements.get(n.id)!.el;
+      const ids = n.owns ? n.owns.map(id => this.elements.get(id)?.el.id).filter(id => !!id) : [];
+      const joined = ids.join(' ') || null;
+      if (n.role === 'combobox') {
+        setAttr(el, 'aria-controls', joined);
+        setAttr(el, 'aria-owns', null);
+      } else {
+        setAttr(el, 'aria-owns', joined);
+        setAttr(el, 'aria-controls', null);
+      }
     }
+    // Move DOM focus to the target node before removing old nodes so removing a focused option
+    // does not fire a spurious focusout to document.body and drop context focus.
+    const node = nodes.find(n => n.id === focus) ?? nodes.find(n => n.checked && n.id.startsWith(`${focus}#`));
+    if (node?.role === 'textbox') this.host.element(node.multiline ? 'lines' : 'line').ariaLabel = node.label;
+    const moved = node?.id !== this.focusNode;
+    this.focus = focus;
+    this.focusNode = node?.id ?? null;
+    if (moved && byKey && node && node.role !== 'textbox') this.elements.get(node.id)?.el.focus({ preventScroll: true });
+
     let removedFocused = false;
     for (const [id, { el }] of this.elements) {
       if (seen.has(id)) continue;
@@ -185,17 +201,8 @@ class AccessMirror implements AccessHost {
       el.remove();
       this.elements.delete(id);
     }
-    // A control described in parts, such as a tab bar, takes focus as a whole: its chosen part reads.
-    const node = nodes.find(n => n.id === focus) ?? nodes.find(n => n.checked && n.id.startsWith(`${focus}#`));
-    // A text box reads through the hidden input that edits it, which is focused already.
-    if (node?.role === 'textbox') this.host.element(node.multiline ? 'lines' : 'line').ariaLabel = node.label;
-    // By part, as arrows move a tab bar's selection while the bar keeps focus.
-    const moved = node?.id !== this.focusNode;
-    this.focus = focus;
-    this.focusNode = node?.id ?? null;
-    if (moved && byKey && node && node.role !== 'textbox') this.elements.get(node.id)?.el.focus({ preventScroll: true });
     // Keep keys reaching the canvas if the focused mirror element vanished (such as a closing modal).
-    else if (removedFocused && !this.host.has(document.activeElement)) this.release();
+    if (removedFocused && !this.host.has(document.activeElement)) this.release();
   }
 
   remove() {
@@ -217,10 +224,10 @@ class AccessMirror implements AccessHost {
       input.tabIndex = -1;
       input.addEventListener('input', () => ctx.accessAction(id, { kind: 'set', value: Number(input.value) }));
       el = input;
-    } else if (n.role === 'text' || n.role === 'progressbar' || n.role === 'img' || n.role === 'dialog' || n.role === 'alertdialog' || n.role === 'status' || n.role === 'radiogroup' || n.role === 'tablist') {
+    } else if (n.role === 'text' || n.role === 'progressbar' || n.role === 'img' || n.role === 'dialog' || n.role === 'alertdialog' || n.role === 'status' || n.role === 'radiogroup' || n.role === 'tablist' || n.role === 'listbox') {
       el = document.createElement('div');
     } else {
-      el = document.createElement(n.role === 'textbox' ? 'div' : 'button');
+      el = document.createElement(n.role === 'textbox' || n.role === 'option' ? 'div' : 'button');
       el.tabIndex = -1;
       el.addEventListener('click', () => ctx.accessAction(id, { kind: n.role === 'textbox' ? 'focus' : 'click' }));
     }
@@ -249,17 +256,23 @@ class AccessMirror implements AccessHost {
       return;
     }
     const dialog = n.role === 'dialog' || n.role === 'alertdialog';
-    const group = n.role === 'radiogroup' || n.role === 'tablist';
-    const text = n.role === 'textbox' ? (n.text ?? '') : n.role === 'img' || dialog || group ? '' : n.label;
+    const group = n.role === 'radiogroup' || n.role === 'tablist' || n.role === 'listbox';
+    const combobox = n.role === 'combobox';
+    const text = n.role === 'textbox' ? (n.text ?? '')
+      : combobox ? (n.valueText ?? n.label)
+      : n.role === 'img' || dialog || group ? '' : n.label;
     if (el.textContent !== text) el.textContent = text;
-    const named = n.role === 'textbox' || n.role === 'img' || dialog || group || (n.role === 'progressbar' && n.label);
+    const named = n.role === 'textbox' || n.role === 'img' || dialog || group
+      || (combobox && !!n.label && n.label !== n.valueText)
+      || (n.role === 'progressbar' && n.label);
     setAttr(el, 'aria-label', named ? n.label || null : null);
+    setAttr(el, 'aria-haspopup', combobox ? 'listbox' : null);
     setAttr(el, 'aria-modal', dialog ? 'true' : null);
     setAttr(el, 'aria-live', n.role === 'status' ? 'polite' : null);
     setAttr(el, 'aria-atomic', n.role === 'status' ? 'true' : null);
     const checks = n.role === 'checkbox' || n.role === 'radio' || n.role === 'switch' || n.role === 'menuitemcheckbox';
     setAttr(el, 'aria-checked', checks ? String(!!n.checked) : null);
-    setAttr(el, 'aria-selected', n.role === 'tab' ? String(!!n.checked) : null);
+    setAttr(el, 'aria-selected', n.role === 'tab' || n.role === 'option' ? String(!!n.checked) : null);
     setAttr(el, 'aria-expanded', n.expanded === undefined ? null : String(n.expanded));
     setAttr(el, 'aria-multiline', n.multiline ? 'true' : null);
     if (n.role === 'progressbar') {

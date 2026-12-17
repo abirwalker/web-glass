@@ -27,6 +27,7 @@ import type { Sheet } from '../widgets/sheet.ts';
 import type { Toast } from '../widgets/toast.ts';
 import { BAR_INSET, BAR_REST, BAR_WIDTH, barEnds, type ScrollArea, type ScrollFrame } from '../widgets/scroll.ts';
 import type { Segmented } from '../widgets/segmented.ts';
+import type { Select } from '../widgets/select.ts';
 import { Slider } from '../widgets/slider.ts';
 import { Switch } from '../widgets/switch.ts';
 import { drawTabBar, type TabBar } from '../widgets/tab-bar.ts';
@@ -239,14 +240,25 @@ export class Ui {
 
   /** Adds a row of a menu across the available width and returns `true` when it was chosen. */
   menuItem(label: string, options: MenuItemOptions = {}): boolean {
+    const role = options.checked === undefined ? 'menuitem' : 'menuitemcheckbox';
+    return this.drawMenuRow(label, options, role, this.nextId(), true, false).clicked;
+  }
+
+  // Shared menu row used by both `menuItem` and `select` options.
+  private drawMenuRow(
+    label: string,
+    options: MenuItemOptions,
+    role: 'menuitem' | 'menuitemcheckbox' | 'option',
+    id: string,
+    inTabOrder: boolean,
+    highlighted: boolean,
+  ): Response {
     const ctx = this.ctx;
     const rect = this.allocate(vec2(this.availableWidth(), MENU_ITEM_HEIGHT));
-    const id = this.nextId();
     const r = this.interact(id, rect, 'click');
-    ctx.focusable(id, rect);
-    const role = options.checked === undefined ? 'menuitem' : 'menuitemcheckbox';
+    if (inTabOrder) ctx.focusable(id, rect);
     this.describe(id, rect, { role, label, checked: options.checked });
-    const hover = ctx.animate(id, r.hovered ? 1 : 0, Tuning.SNAP);
+    const hover = ctx.animate(id, r.hovered || highlighted ? 1 : 0, Tuning.SNAP);
     const p = ctx.paint;
     p.fill(rect, MENU_ITEM_CORNER, this.surface.fillColor().fade(hover));
     const color = options.destructive ? Color.RED : this.surface.textColor();
@@ -271,7 +283,7 @@ export class Ui {
       p.text(vec2(right - l.width, cy - l.height * 0.5), l, this.surface.secondaryColor());
     }
     this.focusRing(id, rect, MENU_ITEM_CORNER);
-    return r.clicked;
+    return r;
   }
 
   // Draws `button` with its surface and label at opacity `fade`, so a menu button can hand its
@@ -968,25 +980,30 @@ export class Ui {
    */
   popup<R>(popup: Popup, anchor: Rect, f: (ui: Ui) => R): R | undefined {
     this.ctx.claim(popup, 'Popup');
+    return this.drawPopup(popup, anchor, f);
+  }
+
+  private drawPopup<R>(popup: Popup, anchor: Rect, f: (ui: Ui) => R): R | undefined {
     const ctx = this.ctx;
     const id = this.nextId();
     const fr = popup.frame(anchor, ctx.screen, ctx.theme, ctx.dt);
     if (!fr) return undefined;
     if (fr.moving) ctx.requestRepaint();
     const p = ctx.paint;
-    return ctx.withLayer(ctx.layer(id, 'popup'), () => {
+    const layer = ctx.layer(id, 'popup');
+    return ctx.withLayer(layer, () => {
       // It floats free of the clip and fade of a scroll area it was opened from.
       const [oldClip, oldMask, oldOpacity] = [p.clip, p.mask, p.opacity];
       p.clip = Rect.EVERYTHING;
       p.mask = 0;
       // Blocks what is below it, between its items too.
-      ctx.interact(`${id}/block`, fr.shape, 'hover');
+      if (popup.open) ctx.interact(`${id}/block`, fr.shape, 'hover');
       const glass = Glass.of(fr.shape, Corner.radius(fr.radius), fr.material).withPresence(fr.presence);
       const surface = backdropSurface(ctx.adapter.prepare(popup.key, glass, false));
       p.addGlass(glass);
 
       let out: R | undefined;
-      if (popup.open || fr.show > 0.01) {
+      const drawContent = () => {
         p.clip = fr.shape.shrink(1);
         p.opacity = fr.show;
         const c = fr.content;
@@ -996,16 +1013,168 @@ export class Ui {
         out = f(ui);
         p.clip = Rect.EVERYTHING;
         p.opacity = 1;
-        if (popup.measure(ui.used().height() + 16)) ctx.requestRepaint();
-      }
+        if (popup.open && popup.measure(ui.used().height() + 16)) ctx.requestRepaint();
+      };
+      if (popup.open) drawContent();
+      else if (fr.show > 0.01) ctx.withInert(drawContent);
       // The content comes into focus as the bubble forms. The blur fades with the bubble, so it never outlasts it.
       if (fr.blur >= 0.5 && fr.presence > 0.001) {
         p.addGlass(Glass.of(fr.shape.shrink(1), Corner.radius(Math.max(fr.radius - 1, 0)), Material.blur(fr.blur)).withPresence(fr.presence));
       }
       [p.clip, p.mask, p.opacity] = [oldClip, oldMask, oldOpacity];
       if (popup.settled() && (ctx.pressedOutside(fr.shape.union(anchor)) || ctx.takeKey('Escape'))) popup.open = false;
+      if (!popup.open) ctx.clearLayer(layer);
       return out;
     });
+  }
+
+  /**
+   * Adds `select`, a dropdown button showing the chosen option that grows into a menu of options
+   * when clicked or activated by keyboard. Returns `true` when the selection changed.
+   */
+  select(select: Select): boolean {
+    this.ctx.claim(select, 'Select');
+    const ctx = this.ctx;
+    const p = ctx.paint;
+    const glyphs = p.glyphs;
+    const name = this.pendingName;
+    this.pendingName = null;
+    const before = select.selected;
+
+    const width = select.width ?? Math.min(Math.max(this.availableWidth(), 120), 260);
+    const rect = this.allocate(vec2(width, ctx.theme.controlHeight));
+    const id = this.nextId();
+    const r = this.interact(id, rect, 'click');
+    ctx.focusable(id, rect);
+
+    select.button.label = select.value();
+    select.button.icon = select.icon;
+    if (r.pointer) select.button.pointer(r.pointer);
+    if (r.pressed && r.pointer) select.button.press(r.pointer);
+    if (r.released && r.pointer) select.button.release(r.pointer);
+
+    let openedByKey = false;
+    if (!select.popup.open) {
+      if (r.clicked) {
+        select.popup.open = true;
+        openedByKey = ctx.isFocusByKey();
+      } else if (r.focused && (ctx.takeKey('ArrowDown') || ctx.takeKey('ArrowUp'))) {
+        select.popup.open = true;
+        openedByKey = true;
+      }
+    }
+
+    const optPrefix = `${id}/opt/`;
+    const listboxId = `${id}/listbox`;
+    if (select.popup.open && !select.wasOpen) {
+      select.highlighted = Math.min(Math.max(Math.round(select.selected), 0), select.options.length - 1);
+      select.lastPointer = r.pointer;
+      if (openedByKey || ctx.isFocusByKey()) ctx.setFocus(`${optPrefix}${select.highlighted}`, true);
+    }
+
+    const fade = 1 - popupPresence(select.popup.progress());
+    const f = select.button.frame(rect, ctx.theme, this.surface, ctx.dt, ctx.adapter);
+    for (const c of f.fills) p.fill(f.rect, f.corner, c.fade(fade));
+    if (f.glass) p.addGlass(f.glass.withPresence(f.glass.presence * fade));
+    const color = f.labelColor.fade(fade);
+    const cy = f.rect.center().y;
+    let left = f.rect.min.x + 15;
+    if (f.icon) {
+      const iconSize = f.iconSize * f.labelScale;
+      p.icon(vec2(left + iconSize * 0.5, cy), iconSize, f.icon, color);
+      left += iconSize + 7;
+    }
+    const chevronX = f.rect.max.x - 18;
+    if (glyphs) {
+      const l = glyphs.layout(select.value(), { size: f.fontSize, weight: 600 });
+      const oldClip = p.clip;
+      p.clip = oldClip.intersect(new Rect(vec2(left - 2, f.rect.min.y), vec2(chevronX - 10, f.rect.max.y)));
+      p.textScaled(vec2(left, cy - l.height * 0.5), l, color, f.labelScale, vec2(left, cy));
+      p.clip = oldClip;
+    }
+    p.icon(vec2(chevronX, cy), 15 * f.labelScale, 'ChevronsUpDown', color.fade(0.62));
+    this.focusRing(id, f.rect, f.corner);
+    if (f.moving) ctx.requestRepaint();
+
+    select.popup.width = Math.max(select.width ?? f.rect.width(), f.rect.width());
+    this.drawPopup(select.popup, f.rect, menu => {
+      if (select.popup.open) {
+        const focused = ctx.focused();
+        const inMenu = focused === id || (focused !== null && focused.startsWith(optPrefix));
+        // Tabbing out of the open menu closes it cleanly instead of leaving it floating.
+        if (select.popup.settled() && ctx.isFocusByKey() && focused !== null && !inMenu) {
+          select.popup.open = false;
+        }
+      }
+      if (select.popup.open) {
+        if (ctx.takeKey('ArrowDown')) {
+          select.nudgeHighlight(1);
+          ctx.setFocus(`${optPrefix}${select.highlighted}`, true);
+        }
+        if (ctx.takeKey('ArrowUp')) {
+          select.nudgeHighlight(-1);
+          ctx.setFocus(`${optPrefix}${select.highlighted}`, true);
+        }
+        if (ctx.takeKey('Home')) {
+          select.highlighted = 0;
+          ctx.setFocus(`${optPrefix}0`, true);
+        }
+        if (ctx.takeKey('End')) {
+          select.highlighted = select.options.length - 1;
+          ctx.setFocus(`${optPrefix}${select.highlighted}`, true);
+        }
+        if (select.popup.settled() && ctx.takeKey('Escape')) {
+          select.popup.open = false;
+          ctx.setFocus(id, true);
+        }
+        // Enter after a mouse open picks the highlighted option and returns focus to the button.
+        if (select.popup.settled() && !ctx.focused() && select.highlighted >= 0 && ctx.takeKey('Enter')) {
+          select.selected = select.highlighted;
+          select.popup.open = false;
+          ctx.setFocus(id, true);
+        }
+      }
+
+      const pointerMoved = !!r.pointer && (!select.lastPointer || !r.pointer.equals(select.lastPointer));
+      select.lastPointer = r.pointer;
+      const optIds: string[] = [];
+      let listRect = Rect.NOTHING;
+      for (let i = 0; i < select.options.length; i++) {
+        const optId = `${optPrefix}${i}`;
+        optIds.push(optId);
+        const active = i === select.highlighted;
+        const row = menu.drawMenuRow(
+          select.options[i]!,
+          { checked: i === select.selected },
+          'option',
+          optId,
+          select.popup.open && active,
+          select.popup.open && active,
+        );
+        listRect = listRect.union(row.rect);
+        if (pointerMoved && row.hovered && select.popup.open) select.highlighted = i;
+        if (row.clicked && select.popup.open) {
+          const byKey = ctx.isFocusByKey();
+          select.selected = i;
+          select.popup.open = false;
+          if (byKey) ctx.setFocus(id, true);
+        }
+      }
+      if (select.popup.open) {
+        ctx.describe(listboxId, listRect, { role: 'listbox', label: name ?? select.value(), owns: optIds });
+      }
+    });
+
+    const value = select.value();
+    ctx.describe(id, f.rect, {
+      role: 'combobox',
+      label: name ?? value,
+      valueText: value,
+      expanded: select.popup.open,
+      owns: select.popup.open ? [listboxId] : undefined,
+    });
+    select.wasOpen = select.popup.open;
+    return select.selected !== before;
   }
 
   /**

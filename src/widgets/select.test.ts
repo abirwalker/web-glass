@@ -1,0 +1,207 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { rect, vec2 } from '../geometry.ts';
+import type { AccessHost, AccessNode } from '../ui/access.ts';
+import { Context } from '../ui/context.ts';
+import { Ui } from '../ui/ui.ts';
+import { Button } from './button.ts';
+import { Select } from './select.ts';
+import { Sheet } from './sheet.ts';
+
+class FakeAccess implements AccessHost {
+  nodes: readonly AccessNode[] = [];
+  focus: string | null = null;
+  byKey = false;
+  update(nodes: readonly AccessNode[], focus: string | null, byKey: boolean) {
+    this.nodes = nodes;
+    this.focus = focus;
+    this.byKey = byKey;
+  }
+}
+
+function makeCtx() {
+  const ctx = new Context();
+  const access = new FakeAccess();
+  ctx.accessHost = access;
+  ctx.glyphs = { layout: (text, style) => ({ text, style, width: text.length * 8, height: 18, ascent: 14 }), entry: () => null, icon: () => null };
+  return { ctx, access };
+}
+
+test('a select opens on click, picks an option, closes, and closes on outside press', () => {
+  const { ctx, access } = makeCtx();
+  const select = new Select(['Sharp', 'Soft', 'Round', 'Extra round'], 2);
+  let clock = 0;
+  let changes = 0;
+  const frame = () => {
+    ctx.begin(vec2(800, 600), 1, (clock += 1 / 60));
+    const ui = new Ui(ctx, rect(20, 20, 260, 400));
+    if (ui.name('Corners').select(select)) changes++;
+    ctx.end();
+  };
+  const click = (p: ReturnType<typeof vec2>) => {
+    ctx.pointerDown(p);
+    frame();
+    ctx.pointerUp(p);
+    frame();
+  };
+
+  frame();
+  const combo = access.nodes.find(n => n.role === 'combobox')!;
+  assert.equal(combo.label, 'Corners');
+  assert.equal(combo.valueText, 'Round');
+  assert.equal(combo.expanded, false);
+  assert.equal(combo.owns, undefined);
+
+  click(combo.rect.center());
+  assert.equal(select.open, true);
+  for (let i = 0; i < 90; i++) frame();
+
+  const openCombo = access.nodes.find(n => n.role === 'combobox')!;
+  const listbox = access.nodes.find(n => n.role === 'listbox')!;
+  const options = access.nodes.filter(n => n.role === 'option');
+  assert.equal(openCombo.expanded, true);
+  assert.deepEqual(openCombo.owns, [listbox.id]);
+  assert.equal(listbox.label, 'Corners');
+  assert.deepEqual(listbox.owns, options.map(o => o.id));
+  assert.deepEqual(options.map(o => [o.label, o.checked]), [
+    ['Sharp', false], ['Soft', false], ['Round', true], ['Extra round', false],
+  ]);
+
+  click(options[0]!.rect.center());
+  assert.equal(select.open, false);
+  assert.equal(select.selected, 0);
+  assert.equal(select.value(), 'Sharp');
+  assert.equal(changes, 1);
+  assert.equal(access.nodes.find(n => n.role === 'combobox')!.valueText, 'Sharp');
+  assert.equal(access.nodes.some(n => n.role === 'listbox'), false, 'listbox vanishes as soon as select closes');
+
+  // Reopen and dismiss by pressing outside.
+  click(combo.rect.center());
+  assert.equal(select.open, true);
+  for (let i = 0; i < 60; i++) frame();
+  click(vec2(650, 500));
+  assert.equal(select.open, false);
+  assert.equal(select.selected, 0);
+});
+
+test('keyboard Enter or Space opens, arrows move without fighting stationary cursor, Enter picks, and Escape restores focus', () => {
+  const { ctx, access } = makeCtx();
+  const select = new Select(['Small', 'Medium', 'Large'], 0);
+  const after = new Button('After');
+  let clock = 0;
+  let changes = 0;
+  const frame = () => {
+    ctx.begin(vec2(800, 600), 1, (clock += 1 / 60));
+    const ui = new Ui(ctx, rect(20, 20, 260, 400));
+    if (ui.name('Size').select(select)) changes++;
+    ui.button(after);
+    ctx.end();
+  };
+
+  frame();
+  const comboId = access.nodes.find(n => n.role === 'combobox')!.id;
+  // Park mouse on the button to ensure a stationary cursor does not pull arrow highlight back.
+  ctx.pointerMove(access.nodes.find(n => n.role === 'combobox')!.rect.center());
+  ctx.keyDown('Tab');
+  frame();
+  assert.equal(access.focus, comboId);
+
+  // Space opens and moves focus to the currently chosen option.
+  ctx.keyDown(' ');
+  frame();
+  assert.equal(select.open, true);
+  const opt0 = access.nodes.find(n => n.role === 'option' && n.label === 'Small')!.id;
+  assert.equal(access.focus, opt0);
+
+  // ArrowDown moves highlight through the options, stopping at the end.
+  ctx.keyDown('ArrowDown');
+  frame();
+  const opt1 = access.nodes.find(n => n.role === 'option' && n.label === 'Medium')!.id;
+  assert.equal(access.focus, opt1);
+  assert.equal(select.highlighted, 1);
+
+  ctx.keyDown('ArrowDown');
+  frame();
+  ctx.keyDown('ArrowDown');
+  frame();
+  const opt2 = access.nodes.find(n => n.role === 'option' && n.label === 'Large')!.id;
+  assert.equal(access.focus, opt2, 'clamps at the last option');
+
+  // Escape closes without changing selection and returns focus to the combobox button.
+  ctx.keyDown('Escape');
+  frame();
+  assert.equal(select.open, false);
+  assert.equal(select.selected, 0, 'Escape leaves selection unchanged');
+  assert.equal(access.focus, comboId, 'Escape returns focus to combobox');
+  assert.equal(access.byKey, true);
+
+  // Enter reopens; ArrowDown + Enter picks Medium and returns focus to the combobox.
+  ctx.keyDown('Enter');
+  frame();
+  assert.equal(select.open, true);
+  ctx.keyDown('ArrowDown');
+  frame();
+  ctx.keyDown('Enter');
+  frame();
+  assert.equal(select.open, false);
+  assert.equal(select.selected, 1);
+  assert.equal(select.value(), 'Medium');
+  assert.equal(changes, 1);
+  assert.equal(access.focus, comboId, 'Enter pick returns focus to combobox');
+  assert.equal(access.byKey, true);
+});
+
+test('a select inside a sheet closes first on Escape while keeping the sheet open', () => {
+  const { ctx, access } = makeCtx();
+  const sheet = new Sheet({ title: 'Preferences', closeButton: false });
+  const select = new Select(['Light', 'Dark'], 0);
+  let clock = 0;
+  const frame = () => {
+    ctx.begin(vec2(800, 600), 1, (clock += 1 / 60));
+    const ui = new Ui(ctx, rect(20, 20, 300, 400));
+    ui.sheet(sheet, s => {
+      s.name('Mode').select(select);
+    });
+    ctx.end();
+  };
+
+  sheet.open = true;
+  frame();
+  ctx.keyDown('Tab');
+  frame();
+  const comboId = access.nodes.find(n => n.role === 'combobox')!.id;
+  assert.equal(access.focus, comboId);
+
+  ctx.keyDown('Enter');
+  frame();
+  assert.equal(select.open, true);
+  frame();
+
+  ctx.keyDown('Escape');
+  frame();
+  assert.equal(select.open, false, 'Escape closes select first');
+  assert.equal(sheet.open, true, 'sheet stays open');
+  assert.equal(access.focus, comboId, 'focus returns to select inside sheet');
+});
+
+test('drawing the same Select twice in one frame warns once via Context.claim', () => {
+  const ctx = new Context();
+  const select = new Select(['A', 'B']);
+  const warned: string[] = [];
+  const orig = console.warn;
+  console.warn = (...args: unknown[]) => warned.push(args.join(' '));
+  try {
+    let clock = 0;
+    for (let i = 0; i < 2; i++) {
+      ctx.begin(vec2(800, 600), 1, (clock += 1 / 60));
+      const ui = new Ui(ctx, rect(0, 0, 300, 400));
+      ui.select(select);
+      ui.select(select);
+      ctx.end();
+    }
+    assert.equal(warned.length, 1);
+    assert.match(warned[0]!, /Select/);
+  } finally {
+    console.warn = orig;
+  }
+});

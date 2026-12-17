@@ -4,7 +4,7 @@
 // The Photo backdrop is a picture the library draws itself, under the glass.
 import {
   Alert, Button, ButtonGroup, Checkbox, Color, Context, Corner, Glass, glassShape, ICONS, listen, Material, newKey, Picture, Popup, RadioGroup, Rect, rect,
-  Renderer, runFrames, ScrollArea, Segmented, Sheet, Slider, SpringRect, Surface, Switch, TabBar, TextArea, TextField, Theme, Toast, Tuning, Ui, Vec2, vec2,
+  Renderer, runFrames, ScrollArea, Segmented, Select, Sheet, Slider, SpringRect, Surface, Switch, TabBar, TextArea, TextField, Theme, Toast, Tuning, Ui, Vec2, vec2,
   type Icon,
 } from '../src/index.ts';
 
@@ -70,6 +70,8 @@ const SCENE_LIST: readonly { icon: Icon; label: string }[] = [
 // One tab per backdrop, in step with the Backdrop slider, the Backdrop menu and the keys.
 const sceneTabs = new TabBar(SCENE_LIST);
 const panelKind = new Segmented(['Thick', 'Regular', 'Clear'], 0, measureLabel);
+const PANEL_CORNERS = [12, 20, 28, 36] as const;
+const panelCorners = new Select(['Sharp', 'Soft', 'Round', 'Extra round'], 2);
 const CYCLE = 8;
 const cycle = new Checkbox(`Change backdrop every ${CYCLE} seconds`);
 let cycled = 0;
@@ -231,6 +233,12 @@ function panelContent(ui: Ui) {
   ui.strong('Panel');
   ui.name('Panel').segmented(panelKind);
   ui.space(8);
+  ui.strong('Corners');
+  if (ui.name('Corners').select(panelCorners)) {
+    const r = PANEL_CORNERS[panelCorners.selected]!;
+    for (const panel of panels) panel.scroll.corner = r;
+  }
+  ui.space(8);
   ui.checkbox(cycle);
   ui.name('Time to the next backdrop').progress(cycle.on ? cycled / CYCLE : 0);
   ui.space(8);
@@ -280,7 +288,7 @@ function drawPanel(panel: Panel, dt: number) {
     if (drag.pressed) panel.grab = ctx.pressOrigin().sub(panel.target.min);
     if (drag.held && drag.pointer) panel.target = Rect.fromMinSize(drag.pointer.sub(panel.grab), panel.target.size());
     // It keeps its light look, as its controls are drawn for light glass, but deepens its shadow over busy content.
-    const glass = Glass.of(box, PANEL_CORNER, PANELS[panelKind.selected]!);
+    const glass = Glass.of(box, PANEL_CORNERS[panelCorners.selected]!, PANELS[panelKind.selected]!);
     ctx.adapter.prepare(panel.key, glass, false);
     ctx.paint.addGlass(glass);
     new Ui(ctx, box, panel.name, Surface.glass(0)).scroll(panel.scroll, panel.content);
