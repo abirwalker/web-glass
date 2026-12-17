@@ -3,7 +3,7 @@
 // tooltips, a tab bar whose selection flows like a drop, a clear circle and two drops that fuse.
 // The Photo backdrop is a picture the library draws itself, under the glass.
 import {
-  Alert, Button, ButtonGroup, Checkbox, Color, ColorPicker, Context, ContextMenu, Corner, Glass, glassShape, ICONS, listen, Material, newKey, Picture, Popup, RadioGroup, Rect, rect,
+  Alert, Button, ButtonGroup, Checkbox, Color, ColorPicker, Context, ContextMenu, Corner, Glass, glassShape, ICONS, listen, Material, NavList, newKey, Picture, Popup, RadioGroup, Rect, rect,
   Renderer, runFrames, ScrollArea, Segmented, Select, Sheet, Slider, SpringRect, Stepper, Surface, Switch, TabBar, TextArea, TextField, Theme, Toast, Tuning, Ui, Vec2, vec2,
   type Icon,
 } from '../src/index.ts';
@@ -226,21 +226,17 @@ function panelContent(ui: Ui) {
   heading(ui, 'Glass tint', `${Math.round(tint.value * 100)}%`);
   ui.name('Glass tint').slider(tint);
   ui.space(8);
-  ui.horizontal(row => {
-    row.strong('Accent');
-    row.space(row.availableWidth() - 46 - row.spacing);
-    if (row.name('Accent').colorPicker(accent)) theme.accent = accent.color;
+  ui.section('Appearance', section => {
+    if (section.settingsRow('Accent', row => row.colorPicker(accent), { icon: 'Palette', color: Color.PURPLE })) {
+      theme.accent = accent.color;
+    }
+    section.settingsRow('Animate backdrop', row => row.switch(animate), { icon: 'Play', color: Color.GREEN });
   });
   ui.space(8);
   heading(ui, 'Backdrop', `${scenes.value} of ${SCENES}`);
   ui.name('Backdrop').slider(scenes);
   ui.space(8);
-  ui.horizontal(row => {
-    row.strong('Animate backdrop');
-    row.space(row.availableWidth() - Switch.size().x - row.spacing);
-    row.name('Animate backdrop').switch(animate);
-  });
-  ui.space(8);
+
   ui.strong('Panel');
   ui.name('Panel').segmented(panelKind);
   ui.space(8);
@@ -260,7 +256,27 @@ function panelContent(ui: Ui) {
   if (ui.link('rust-glass on GitHub')) open('https://github.com/MasterKPG/rust-glass', '_blank', 'noopener');
 }
 
+const library = new NavList([
+  { icon: 'Pencil', label: 'Notes' },
+  { icon: 'Grid', label: 'Icons' },
+  { icon: 'Photo', label: 'Photo' },
+]);
+
 function textContent(ui: Ui) {
+  ui.name('Library').navList(library);
+  ui.space(8);
+  if (library.selected === 0) {
+    ui.name('Note height').stepper(noteLines);
+    note.maxLines = noteLines.value;
+    ui.textArea(note);
+  } else if (library.selected === 1) {
+    iconContent(ui);
+  } else {
+    photoContent(ui);
+  }
+}
+
+function photoContent(ui: Ui) {
   ui.horizontal(row => {
     if (photo) row.image(photo, vec2(52, 52), { corner: Corner.radius(12), description: 'Orange clouds over mountains at sunset' });
     row.vertical(row.availableWidth(), col => {
@@ -268,12 +284,9 @@ function textContent(ui: Ui) {
       col.secondary(photo ? 'Nitish Meena, CC0' : 'demo/photo.jpg did not load');
     });
   }, 'center');
-  ui.space(8);
-  ui.strong('Note');
-  ui.name('Note height').stepper(noteLines);
-  note.maxLines = noteLines.value;
-  ui.textArea(note);
-  ui.space(8);
+}
+
+function iconContent(ui: Ui) {
   ui.textField(iconSearch);
   const query = iconSearch.text.trim().toLowerCase();
   const found = iconNames.filter(([, name]) => name.toLowerCase().includes(query));
