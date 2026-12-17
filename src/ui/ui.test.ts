@@ -100,3 +100,46 @@ test('a widget drawn twice in one frame warns once, and one drawn each frame doe
     console.warn = warn;
   }
 });
+
+function scrollFixture() {
+  const ctx = new Context();
+  const area = new ScrollArea({ height: 212 });
+  const draw = () => frame(ctx, ui => ui.scroll(area, body => body.allocate(vec2(100, 848))));
+  draw();
+  draw();
+  return { ctx, area, draw };
+}
+
+test('a track click centers the thumb and can continue as a drag', () => {
+  const { ctx, area, draw } = scrollFixture();
+  ctx.pointerDown(vec2(314, 126));
+  draw();
+  assert.equal(area.offset, area.max() / 2);
+  ctx.pointerMove(vec2(280, 201));
+  draw();
+  assert.equal(area.offset, area.max());
+  ctx.pointerUp(vec2(280, 10));
+  draw();
+  assert.equal(area.offset, 0);
+});
+
+test('a thumb drag keeps the grab point and applies the final movement on release', () => {
+  const { ctx, area, draw } = scrollFixture();
+  ctx.pointerDown(vec2(314, 31));
+  draw();
+  assert.equal(area.offset, 0);
+  ctx.pointerMove(vec2(314, 106));
+  draw();
+  assert.equal(area.offset, area.max() / 2);
+  ctx.pointerUp(vec2(314, 181));
+  draw();
+  assert.equal(area.offset, area.max());
+});
+
+test('a quick track tap works even when both events arrive in one frame', () => {
+  const { ctx, area, draw } = scrollFixture();
+  ctx.pointerDown(vec2(314, 225), true);
+  ctx.pointerUp(vec2(314, 225));
+  draw();
+  assert.equal(area.offset, area.max());
+});

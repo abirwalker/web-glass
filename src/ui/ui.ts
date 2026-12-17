@@ -878,10 +878,13 @@ export class Ui {
 
     // The bar from where it was last frame, so dragging it lands on what was drawn.
     const bar = this.scrollBar(area, view);
-    const grab = bar && ctx.interact(`${id}/bar`, bar.hit, 'drag', this.clip);
-    if (grab && bar && grab.pointer) {
-      if (grab.pressed) area.barGrab = grab.pointer.y - bar.top;
-      if (grab.held) area.jump(((grab.pointer.y - area.barGrab - bar.trackTop) / Math.max(bar.travel, 1)) * area.max(), now);
+    const grab = bar && bar.travel > 0 && ctx.interact(`${id}/bar`, bar.hit, 'drag', this.clip);
+    if (grab && bar && grab.pointer && (grab.held || grab.released)) {
+      if (grab.pressed) {
+        const y = ctx.pressOrigin().y - bar.top;
+        area.barGrab = y >= 0 && y <= bar.length ? y : bar.length / 2;
+      }
+      area.jump(((grab.pointer.y - area.barGrab - bar.trackTop) / bar.travel) * area.max(), now);
     }
     const f0 = area.frame(ctx.dt, now, ctx.theme.reduceMotion, !!grab && (grab.hovered || grab.held));
 
@@ -941,7 +944,7 @@ export class Ui {
     const length = Math.max(full - over * 0.6, 12);
     const travel = track - length;
     const top = trackTop + travel * Math.min(Math.max(offset / max, 0), 1);
-    const hit = new Rect(vec2(view.max.x - 14, top), vec2(view.max.x, top + length));
+    const hit = new Rect(vec2(view.max.x - 14, trackTop), vec2(view.max.x, trackTop + track));
     return { top, length, trackTop, travel, hit };
   }
 
