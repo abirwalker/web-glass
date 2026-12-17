@@ -5,9 +5,23 @@
   "description": "Liquid Glass UI for the web, rendered in real time on WebGPU",
   "license": "MIT OR Apache-2.0",
   "type": "module",
+  "exports": {
+    ".": {
+      "types": "./lib/index.d.ts",
+      "default": "./lib/index.js"
+    }
+  },
+  "files": [
+    "lib",
+    "LICENSE-MIT",
+    "LICENSE-APACHE"
+  ],
+  "sideEffects": false,
   "scripts": {
     "check": "tsc",
     "build": "tsc -p tsconfig.build.json",
+    "build:lib": "tsc -p tsconfig.lib.json",
+    "prepack": "npm run build:lib",
     "demo": "npm run build && node scripts/serve.ts",
     "test": "node --test \"src/**/*.test.ts\""
   },
