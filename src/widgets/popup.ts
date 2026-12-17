@@ -59,6 +59,12 @@ export class Popup {
     this.open = !this.open;
   }
 
+  /** Resets animation state so reopening at a new anchor forms fresh from that spot. */
+  reset() {
+    this.live = false;
+    this.age = 0;
+  }
+
   /** How far it has formed, from 0 to 1. The control that opened it fades out with it. */
   progress(): number {
     return this.live ? Math.min(Math.max(this.t.value, 0), 1) : 0;

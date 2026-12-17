@@ -26,9 +26,22 @@ export type Sense = 'hover' | 'click' | 'press' | 'drag';
 export type Order = 'background' | 'content' | 'bar' | 'window' | 'modal' | 'popup' | 'toast' | 'tooltip';
 // Seconds between presses that count as a double click.
 const DOUBLE_PRESS = 0.45;
+/** Seconds a finger holds still before opening a context menu. */
+export const LONG_PRESS_WAIT = 0.5;
+const LONG_PRESS_SLOP = 10;
 const ORDERS: readonly Order[] = ['background', 'content', 'bar', 'window', 'modal', 'popup', 'toast', 'tooltip'];
 
-export type Key = 'Tab' | 'Enter' | 'Space' | 'Escape' | 'ArrowLeft' | 'ArrowRight' | 'ArrowUp' | 'ArrowDown' | 'Home' | 'End';
+export type Key = 'Tab' | 'Enter' | 'Space' | 'Escape' | 'ArrowLeft' | 'ArrowRight' | 'ArrowUp' | 'ArrowDown' | 'Home' | 'End' | 'ContextMenu';
+
+/** A context menu request resolved for a target this frame, from {@link Context.contextTarget}. */
+export interface ContextTrigger {
+  /** Where the menu should form, in points. */
+  readonly at: Vec2;
+  /** Whether it was opened from the keyboard (Shift+F10 or ContextMenu key). */
+  readonly byKey: boolean;
+  /** Control that had keyboard focus when opened, to restore focus on close. */
+  readonly opener: string | null;
+}
 /** What a text control edits: one line, several lines, or one line shown as dots. */
 export type TextKind = 'line' | 'lines' | 'password';
 
@@ -107,6 +120,13 @@ interface Layer {
   used: number;
 }
 
+interface ContextTarget {
+  readonly id: string;
+  readonly controlId: string | null;
+  readonly rect: Rect;
+  readonly layer: number;
+}
+
 export class Context {
   readonly theme: Theme;
   /** What the frame draws. Hand it to the renderer after {@link Context.end}. */
@@ -173,6 +193,14 @@ export class Context {
   private prevModal: number | null = null;
   private inert = false;
   private readonly sizes = new Map<string, Vec2>();
+  private contextTargets: ContextTarget[] = [];
+  private prevContextTargets: ContextTarget[] = [];
+  private focusRects = new Map<string, { rect: Rect; layer: number }>();
+  private prevFocusRects = new Map<string, { rect: Rect; layer: number }>();
+  private secondaryPressedAt: Vec2 | null = null;
+  private contextKeyPressed = false;
+  private contextTrigger: (ContextTrigger & { readonly targetId: string }) | null = null;
+  private touchHold: { at: Vec2; since: number; fired: boolean } | null = null;
 
   constructor(theme = new Theme()) {
     this.theme = theme;
@@ -197,6 +225,10 @@ export class Context {
   pointerUp(p: Vec2) {
     this.push({ kind: 'up', p });
   }
+  /** Secondary click (right-click or platform context-menu gesture) at `p`. */
+  secondaryClick(p: Vec2) {
+    this.push({ kind: 'secondary', p });
+  }
   /** The pointer was taken away, by the system or by leaving the window: lets go without clicking. */
   pointerCancel() {
     this.push({ kind: 'cancel' });
@@ -215,8 +247,13 @@ export class Context {
    * leaves the controls and the page moves it on.
    */
   keyDown(key: string, shift = false): boolean {
-    const k = KEYS[key];
+    const k = key === 'F10' && shift ? 'ContextMenu' : KEYS[key];
     if (!k) return false;
+    if (k === 'ContextMenu') {
+      if (!this.resolveContextTargetForFocus(this.contextTargets, this.focusRects)) return false;
+      this.push({ kind: 'contextKey' });
+      return true;
+    }
     if (k === 'Tab' && this.tabLeaves(shift)) {
       this.push({ kind: 'leave' });
       return false;
@@ -254,6 +291,11 @@ export class Context {
 
     [this.hits, this.prevHits] = [this.prevHits, this.hits];
     this.hits.length = 0;
+    [this.contextTargets, this.prevContextTargets] = [this.prevContextTargets, this.contextTargets];
+    this.contextTargets.length = 0;
+    [this.focusRects, this.prevFocusRects] = [this.prevFocusRects, this.focusRects];
+    this.focusRects.clear();
+    this.contextTrigger = null;
     this.hovered = null;
     this.scrollTarget = null;
     const p = this.pointerAt;
@@ -290,6 +332,54 @@ export class Context {
     if (this.pressedNow) {
       this.focusByKey = false;
       if (this.hovered !== this.focus) this.focus = null;
+      if (this.touch && this.pointerAt && this.resolveContextTargetAt(this.pointerAt, true, this.prevContextTargets, this.prevHits)) {
+        this.touchHold = { at: this.pointerAt, since: time, fired: false };
+      } else {
+        this.touchHold = null;
+      }
+    }
+    if (this.secondaryPressedAt) {
+      // Ignore a duplicate browser contextmenu event if our touch long-press already fired for this press.
+      const duplicateTouch = !!this.touchHold?.fired && this.touch;
+      if (!duplicateTouch) {
+        const target = this.resolveContextTargetAt(this.secondaryPressedAt, false, this.prevContextTargets, this.prevHits);
+        if (target) {
+          this.contextTrigger = { targetId: target.id, at: this.secondaryPressedAt, byKey: false, opener: null };
+          if (this.touchHold) {
+            this.touchHold.fired = true;
+            this.active = null;
+            this.down = false;
+          }
+        }
+      }
+    }
+    if (this.touchHold) {
+      if (!this.down || !this.touch || !this.pointerAt) {
+        this.touchHold = null;
+      } else if (!this.touchHold.fired) {
+        if (this.pointerAt.sub(this.touchHold.at).length() > LONG_PRESS_SLOP) {
+          this.touchHold = null;
+        } else {
+          const elapsed = time - this.touchHold.since;
+          if (elapsed >= LONG_PRESS_WAIT) {
+            this.touchHold.fired = true;
+            const target = this.resolveContextTargetAt(this.touchHold.at, true, this.prevContextTargets, this.prevHits);
+            if (target) {
+              this.contextTrigger = { targetId: target.id, at: this.touchHold.at, byKey: false, opener: null };
+              // Release the held press so lifting the finger does not click an item under the new menu.
+              this.active = null;
+              this.down = false;
+              this.repaint = true;
+            }
+          } else {
+            this.requestRepaintAfter(LONG_PRESS_WAIT - elapsed);
+          }
+        }
+      }
+    }
+    if (this.contextKeyPressed) {
+      const hit = this.resolveContextTargetForFocus(this.prevContextTargets, this.prevFocusRects);
+      if (hit) this.contextTrigger = { targetId: hit.target.id, at: hit.at, byKey: true, opener: hit.opener };
     }
     this.revealing = false;
     this.revealRect = null;
@@ -440,6 +530,55 @@ export class Context {
     }
   }
 
+  /** Raises `layer` to the front of its order. */
+  raiseLayer(layer: number) {
+    const l = this.layers[layer];
+    if (!l) return;
+    l.z = ++this.zTop;
+    this.repaint = true;
+  }
+
+  /**
+   * Whether `p` hits a context menu target or an open popup from the last frame, so the DOM
+   * bridge knows when to suppress the browser's own context menu.
+   */
+  hasContextTargetAt(p: Vec2): boolean {
+    if (this.resolveContextTargetAt(p, false, this.contextTargets, this.hits)) return true;
+    const popupOrder = ORDERS.indexOf('popup');
+    let topLayer = -1;
+    for (const h of this.hits) {
+      if (h.rect.contains(p) && (topLayer < 0 || this.compareLayers(h.layer, topLayer) >= 0)) topLayer = h.layer;
+    }
+    return topLayer >= 0 && this.layers[topLayer]!.order === popupOrder;
+  }
+
+  /**
+   * Registers `rect` as context menu target `id` on the current layer and returns the trigger
+   * when this target was opened by right-click, touch long-press, Shift+F10 or ContextMenu key.
+   */
+  contextTarget(id: string, rect: Rect, controlId: string | null = null, clip: Rect = Rect.EVERYTHING): ContextTrigger | null {
+    if (this.inert) return null;
+    const visible = rect.intersect(clip);
+    if (visible.width() > 0 && visible.height() > 0) {
+      this.contextTargets.push({ id, controlId, rect: visible, layer: this.current });
+    }
+    if (this.contextTrigger?.targetId !== id) return null;
+    const trigger = this.contextTrigger;
+    this.contextTrigger = null;
+    this.repaint = true;
+    return { at: trigger.at, byKey: trigger.byKey, opener: trigger.opener };
+  }
+
+  /** Last known pointer position in points, or `null`. */
+  pointer(): Vec2 | null {
+    return this.pointerAt;
+  }
+
+  /** Whether a secondary click landed outside `rect` this frame. */
+  secondaryPressedOutside(rect: Rect): boolean {
+    return !!this.secondaryPressedAt && !rect.contains(this.secondaryPressedAt);
+  }
+
   /**
    * Whether the topmost control at `p` in the last frame is a text field. The DOM bridge asks
    * this within the press, as a phone opens its keyboard only for an input focused right then.
@@ -498,6 +637,7 @@ export class Context {
   /** Drops hits, Tab stops and screen reader nodes added on `layer` this frame, when a modal just closed. */
   clearLayer(layer: number) {
     this.hits = this.hits.filter(h => h.layer !== layer);
+    this.contextTargets = this.contextTargets.filter(t => t.layer !== layer);
     this.focusItems = this.focusItems.filter(f => f.layer !== layer);
     this.nodes = this.nodes.filter(n => n.layer !== layer);
   }
@@ -633,6 +773,7 @@ export class Context {
   focusable(id: string, rect?: Rect) {
     if (this.inert) return;
     this.focusItems.push({ id, layer: this.current });
+    if (rect) this.focusRects.set(id, { rect, layer: this.current });
     if (this.focus !== id) return;
     this.focusSeen = true;
     if (this.revealing && rect) {
@@ -693,6 +834,52 @@ export class Context {
     return la.order - lb.order || la.z - lb.z;
   }
 
+  private resolveContextTargetAt(
+    p: Vec2,
+    forTouch: boolean,
+    targets: readonly ContextTarget[],
+    hits: readonly Hit[],
+  ): ContextTarget | null {
+    let topHitLayer = -1;
+    let topControl: Hit | null = null;
+    for (const h of hits) {
+      if (!h.rect.contains(p)) continue;
+      if (topHitLayer < 0 || this.compareLayers(h.layer, topHitLayer) >= 0) topHitLayer = h.layer;
+      if (!h.scroll && (!topControl || this.compareLayers(h.layer, topControl.layer) >= 0)) topControl = h;
+    }
+    let best: ContextTarget | null = null;
+    for (const t of targets) {
+      if (!t.rect.contains(p)) continue;
+      if (!best || this.compareLayers(t.layer, best.layer) >= 0) best = t;
+    }
+    if (!best) return null;
+    if (topHitLayer >= 0 && this.compareLayers(topHitLayer, best.layer) > 0) return null;
+    // Touch long-press yields to interactive child controls (such as a held stepper) without their own menu.
+    if (forTouch && topControl && topControl.layer === best.layer && topControl.sense !== 'hover' && topControl.id !== best.controlId) {
+      return null;
+    }
+    return best;
+  }
+
+  private resolveContextTargetForFocus(
+    targets: readonly ContextTarget[],
+    rects: ReadonlyMap<string, { rect: Rect; layer: number }>,
+  ): { target: ContextTarget; at: Vec2; opener: string } | null {
+    if (this.focus === null) return null;
+    const info = rects.get(this.focus);
+    if (!info) return null;
+    if (this.prevModal !== null && this.compareLayers(info.layer, this.prevModal) < 0) return null;
+    let direct: ContextTarget | null = null;
+    let enclosing: ContextTarget | null = null;
+    const center = info.rect.center();
+    for (const t of targets) {
+      if (t.controlId === this.focus) direct = t;
+      else if (t.layer === info.layer && t.rect.contains(center)) enclosing = t;
+    }
+    const target = direct ?? enclosing;
+    return target ? { target, at: center, opener: this.focus } : null;
+  }
+
   // Read from the last frame's controls, as the page has to know before the key's default runs.
   private tabLeaves(back: boolean): boolean {
     // An open modal keeps Tab cycling inside itself instead of leaving to the page.
@@ -716,6 +903,8 @@ export class Context {
   private applyInput() {
     this.pressedNow = false;
     this.releasedNow = false;
+    this.secondaryPressedAt = null;
+    this.contextKeyPressed = false;
     this.keys = [];
     this.actions.clear();
     this.wheelDelta = Vec2.ZERO;
@@ -745,11 +934,19 @@ export class Context {
           if (this.down) this.releasedNow = true;
           this.down = false;
           break;
+        case 'secondary':
+          this.pointerAt = e.p;
+          this.secondaryPressedAt = e.p;
+          break;
+        case 'contextKey':
+          this.contextKeyPressed = true;
+          break;
         case 'cancel':
           // Lets go of what was held without a click: nothing is under a pointer that is gone.
           this.down = false;
           this.active = null;
           this.pointerAt = null;
+          this.touchHold = null;
           break;
         case 'key':
           this.keys.push({ key: e.key, shift: e.shift });
@@ -779,10 +976,10 @@ export class Context {
 }
 
 type Event =
-  | { readonly kind: 'move' | 'up'; readonly p: Vec2 }
+  | { readonly kind: 'move' | 'up' | 'secondary'; readonly p: Vec2 }
   | { readonly kind: 'down'; readonly p: Vec2; readonly touch: boolean }
   | { readonly kind: 'wheel'; readonly delta: Vec2; readonly p: Vec2 }
-  | { readonly kind: 'cancel' | 'textBlur' | 'leave' }
+  | { readonly kind: 'cancel' | 'textBlur' | 'leave' | 'contextKey' }
   | { readonly kind: 'enter'; readonly back: boolean }
   | { readonly kind: 'text'; readonly value: string; readonly anchor: number; readonly caret: number }
   | { readonly kind: 'key'; readonly key: Key; readonly shift: boolean }
@@ -792,6 +989,6 @@ type Event =
 const KEYS: Record<string, Key> = {
   Tab: 'Tab', Enter: 'Enter', ' ': 'Space', Escape: 'Escape',
   ArrowLeft: 'ArrowLeft', ArrowRight: 'ArrowRight', ArrowUp: 'ArrowUp', ArrowDown: 'ArrowDown',
-  Home: 'Home', End: 'End',
+  Home: 'Home', End: 'End', ContextMenu: 'ContextMenu',
 };
 
