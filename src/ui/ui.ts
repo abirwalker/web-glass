@@ -274,6 +274,7 @@ export class Ui {
   // Draws `button` with its surface and label at opacity `fade`, so a menu button can hand its
   // glass over to its menu. Returns where its surface was drawn.
   private drawButton(button: Button, fade: number, expanded?: boolean): { clicked: boolean; rect: Rect } {
+    this.ctx.claim(button, 'Button');
     const glyphs = this.ctx.paint.glyphs;
     const measure = (label: string, size: number) => glyphs?.layout(label, { size, weight: 600 }).width ?? 0;
     const rect = this.allocate(button.measure(this.ctx.theme, measure));
@@ -300,6 +301,7 @@ export class Ui {
 
   /** Adds `box` with its label and returns `true` when it flipped. */
   checkbox(box: Checkbox): boolean {
+    this.ctx.claim(box, 'Checkbox');
     const before = box.on;
     this.checkRow(box.label, { role: 'checkbox', label: box.label, checked: box.on }, (r, rect) => {
       if (r.pointer) box.pointer(r.pointer, r.hovered);
@@ -313,6 +315,7 @@ export class Ui {
 
   /** Adds the buttons of `group` in a column and returns `true` when the choice changed. */
   radios(group: RadioGroup): boolean {
+    this.ctx.claim(group, 'RadioGroup');
     const before = group.selected;
     this.vertical(this.availableWidth(), col => {
       col.spacing = 4;
@@ -355,6 +358,7 @@ export class Ui {
    * shows its label as a tooltip.
    */
   buttonGroup(group: ButtonGroup): number | null {
+    this.ctx.claim(group, 'ButtonGroup');
     const ctx = this.ctx;
     const theme = ctx.theme;
     const h = theme.controlHeight + 4;
@@ -448,6 +452,7 @@ export class Ui {
    * and whether Enter was pressed in it.
    */
   textField(field: TextField): { changed: boolean; submitted: boolean } {
+    this.ctx.claim(field, 'TextField');
     const ctx = this.ctx;
     const theme = ctx.theme;
     const p = ctx.paint;
@@ -545,6 +550,7 @@ export class Ui {
    * text changed. Enter starts a new line.
    */
   textArea(area: TextArea): boolean {
+    this.ctx.claim(area, 'TextArea');
     const ctx = this.ctx;
     const theme = ctx.theme;
     const p = ctx.paint;
@@ -735,6 +741,7 @@ export class Ui {
 
   /** Adds `slider` across the available width and returns `true` when its value changed. */
   slider(slider: Slider): boolean {
+    this.ctx.claim(slider, 'Slider');
     const rect = this.allocate(vec2(this.availableWidth(), Slider.height(this.ctx.theme, slider.scale)));
     const id = this.nextId();
     const r = this.interact(id, rect, 'drag');
@@ -763,6 +770,7 @@ export class Ui {
 
   /** Adds `toggle` and returns `true` when it flipped. */
   switch(toggle: Switch): boolean {
+    this.ctx.claim(toggle, 'Switch');
     const rect = this.allocate(Switch.size(toggle.scale));
     const id = this.nextId();
     const r = this.interact(id, rect.expand(4), 'drag');
@@ -786,6 +794,7 @@ export class Ui {
 
   /** Adds `control` across the available width and returns `true` when the choice changed. */
   segmented(control: Segmented): boolean {
+    this.ctx.claim(control, 'Segmented');
     const natural = control.size();
     const width = control.fit ? natural.x : this.dir.kind === 'vertical' ? this.maxRect.width() : natural.x;
     const rect = this.allocate(vec2(width, natural.y));
@@ -826,6 +835,7 @@ export class Ui {
 
   /** Adds `bar` floating with its center at `center`, outside the layout. Returns `true` when the selection changed. */
   tabBar(bar: TabBar, center: Vec2): boolean {
+    this.ctx.claim(bar, 'TabBar');
     const id = this.nextId();
     const rect = Rect.fromCenterSize(center, bar.size()).snap(this.ctx.pixelsPerPoint);
     const r = this.interact(id, rect, 'drag');
@@ -851,6 +861,7 @@ export class Ui {
    * over it, a finger dragging it or its bar scroll it, and Tab scrolls a control into view.
    */
   scroll<R>(area: ScrollArea, f: (ui: Ui) => R): R {
+    this.ctx.claim(area, 'ScrollArea');
     const ctx = this.ctx;
     const p = ctx.paint;
     const id = this.nextId();
@@ -936,6 +947,7 @@ export class Ui {
    * layer above everything else. Returns what `f` returned, or `undefined` while it is closed.
    */
   popup<R>(popup: Popup, anchor: Rect, f: (ui: Ui) => R): R | undefined {
+    this.ctx.claim(popup, 'Popup');
     const ctx = this.ctx;
     const id = this.nextId();
     const fr = popup.frame(anchor, ctx.screen, ctx.theme, ctx.dt);

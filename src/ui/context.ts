@@ -162,6 +162,8 @@ export class Context {
   private focus: string | null = null;
   private focusByKey = false;
   private focusList: string[] = [];
+  private readonly drawn = new Set<object>();
+  private readonly warned = new WeakSet<object>();
   private focusSeen = false;
   private readonly sizes = new Map<string, Vec2>();
 
@@ -297,9 +299,24 @@ export class Context {
       this.keys.splice(i, 1);
     }
     this.focusList = [];
+    this.drawn.clear();
     this.focusSeen = false;
     this.current = this.layer('content', 'content');
     this.paint.layer = this.current;
+  }
+
+  /**
+   * Notes that the retained `widget`, a `kind` such as `Slider`, is drawn this frame. One drawn
+   * in two places follows both with its springs and sizes, so it jumps; this warns once about it.
+   */
+  claim(widget: object, kind: string) {
+    if (!this.drawn.has(widget)) {
+      this.drawn.add(widget);
+      return;
+    }
+    if (this.warned.has(widget)) return;
+    this.warned.add(widget);
+    console.warn(`web-glass: one ${kind} was drawn twice in a frame. Give each place its own ${kind}; a shared one jumps between them.`);
   }
 
   /** Tells assistive technology what control `id` at `rect` is. Call it every frame the control shows. */
