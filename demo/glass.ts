@@ -20,6 +20,7 @@ import { Segmented } from '../src/widgets/segmented.ts';
 import { Slider } from '../src/widgets/slider.ts';
 import { Switch } from '../src/widgets/switch.ts';
 import { TabBar } from '../src/widgets/tab-bar.ts';
+import { TextField } from '../src/widgets/text-field.ts';
 
 const canvas = document.querySelector<HTMLCanvasElement>('#glass')!;
 const backdrop = document.createElement('canvas');
@@ -183,6 +184,7 @@ function heading(ui: Ui, name: string, value?: string) {
 // The panel's content scrolls under its edges, fading out there.
 const panelScroll = new ScrollArea({ fade: 18, padding: { x: 24, y: 20 }, corner: PANEL_CORNER });
 const iconNames = (Object.keys(ICONS) as Icon[]).map(icon => [icon, icon.replace(/(?<=[a-z])(?=[A-Z0-9])/g, ' ')] as const);
+const iconSearch = new TextField('', { icon: 'Search', placeholder: `Search ${iconNames.length} icons`, clearButton: true });
 
 function panelContent(ui: Ui) {
   heading(ui, 'Glass tint', `${Math.round(tint.value * 100)}%`);
@@ -209,8 +211,12 @@ function panelContent(ui: Ui) {
   if (ui.link('Abir Walker on GitHub')) open('https://github.com/abirwalker', '_blank', 'noopener');
   if (ui.link('rust-glass on GitHub')) open('https://github.com/MasterKPG/rust-glass', '_blank', 'noopener');
   ui.space(8);
-  heading(ui, 'Icons', `${iconNames.length}`);
-  for (const [icon, name] of iconNames) {
+  ui.textField(iconSearch);
+  const query = iconSearch.text.trim().toLowerCase();
+  const found = iconNames.filter(([, name]) => name.toLowerCase().includes(query));
+  heading(ui, 'Icons', `${found.length}`);
+  if (!found.length) ui.secondary(`No icon is called "${iconSearch.text.trim()}"`);
+  for (const [icon, name] of found) {
     ui.horizontal(row => {
       row.icon(icon, 20);
       row.space(4);
