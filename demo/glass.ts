@@ -1,8 +1,9 @@
 // Glass on WebGPU over a moving 2D canvas backdrop: two glass panels to drag, one of controls
 // whose thumbs lift into lenses and one of text to type, a row of glass buttons with a menu and
 // tooltips, a tab bar whose selection flows like a drop, a clear circle and two drops that fuse.
+// The Photo backdrop is a picture the library draws itself, under the glass.
 import {
-  Button, ButtonGroup, Checkbox, Context, Corner, Glass, glassShape, ICONS, listen, Material, newKey, Popup, RadioGroup, Rect, rect,
+  Button, ButtonGroup, Checkbox, Context, Corner, Glass, glassShape, ICONS, listen, Material, newKey, Picture, Popup, RadioGroup, Rect, rect,
   Renderer, runFrames, ScrollArea, Segmented, Slider, SpringRect, Surface, Switch, TabBar, TextArea, TextField, Theme, Tuning, Ui, Vec2, vec2,
   type Icon,
 } from '../src/index.ts';
@@ -51,7 +52,9 @@ const ctx = new Context(theme);
 ctx.glyphs = renderer.text;
 listen(canvas, ctx);
 const tint = new Slider(theme.glassTint);
-const SCENES = 5;
+const SCENES = 6;
+// "Orange clouds over mountains" by Nitish Meena, CC0, from Wikimedia Commons. Relative to the built script in dist/demo.
+const photo = await Picture.load(new URL('../../demo/photo.jpg', import.meta.url).href).catch(() => null);
 const scenes = new Slider(1, { min: 1, max: SCENES, step: 1 });
 const animate = new Switch(true);
 const measureLabel = (label: string, size: number) => renderer.text.layout(label, { size, weight: 600 }).width;
@@ -62,6 +65,7 @@ const SCENE_LIST: readonly { icon: Icon; label: string }[] = [
   { icon: 'Pencil', label: 'Text' },
   { icon: 'Palette', label: 'Colors' },
   { icon: 'Moon', label: 'Night' },
+  { icon: 'Photo', label: 'Photo' },
 ];
 // One tab per backdrop, in step with the Backdrop slider, the Backdrop menu and the keys.
 const sceneTabs = new TabBar(SCENE_LIST);
@@ -122,6 +126,10 @@ function drawBackdrop(t: number) {
       p.arc(x, y, 46, 0, Math.PI * 2);
       p.fill();
     }
+  } else if (scene === 6) {
+    // Under the photo, which the frame draws, and all that shows if it did not load.
+    p.fillStyle = '#3a2418';
+    p.fillRect(0, 0, width, height);
   } else if (scene === 3) {
     p.fillStyle = '#f4efe6';
     p.fillRect(0, 0, width, height);
@@ -212,6 +220,14 @@ function panelContent(ui: Ui) {
 }
 
 function textContent(ui: Ui) {
+  ui.horizontal(row => {
+    if (photo) row.image(photo, vec2(52, 52), { corner: Corner.radius(12), description: 'Orange clouds over mountains at sunset' });
+    row.vertical(row.availableWidth(), col => {
+      col.strong('Photo backdrop');
+      col.secondary(photo ? 'Nitish Meena, CC0' : 'demo/photo.jpg did not load');
+    });
+  }, 'center');
+  ui.space(8);
   ui.strong('Note');
   ui.textArea(note);
   ui.space(8);
@@ -263,6 +279,12 @@ function frame(now: number) {
   drawBackdrop(clock);
   const paint = ctx.paint;
   const ui = new Ui(ctx, ctx.screen, 'demo');
+  if (scenes.value === 6 && photo) {
+    // A little larger than the window, drifting slowly, so the glass has something moving to bend.
+    const drift = vec2(Math.sin(clock * 0.15) * width * 0.02, Math.cos(clock * 0.11) * height * 0.02);
+    const box = Rect.fromCenterSize(vec2(width / 2, height / 2).add(drift), vec2(width * 1.06, height * 1.06));
+    ctx.withLayer(ctx.layer('photo', 'background'), () => paint.image(box, Corner.radius(0), photo, 'cover'));
+  }
 
   if (!sceneTabs.isHeld()) sceneTabs.selected = scenes.value - 1;
   if (ui.tabBar(sceneTabs, vec2(width / 2, tabPlace.selected === 0 ? 52 : height - 136))) scenes.value = sceneTabs.selected + 1;
