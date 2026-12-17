@@ -96,6 +96,8 @@ interface Hit {
   readonly scroll?: boolean;
   /** A text control, which needs the native input focused within the press. */
   readonly text?: TextKind;
+  /** The smaller part a finger presses, where a finger swipe should go to what lies under the rest. */
+  readonly finger?: Rect;
 }
 
 interface Layer {
@@ -263,7 +265,7 @@ export class Context {
       const hits = this.prevHits;
       for (let i = 0; i < hits.length; i++) {
         const h = hits[i]!;
-        if (!h.rect.contains(p)) continue;
+        if (!(this.touch && h.finger ? h.finger : h.rect).contains(p)) continue;
         if (h.scroll) {
           if (area < 0 || this.compareLayers(h.layer, hits[area]!.layer) >= 0) area = i;
         } else if (top < 0 || this.compareLayers(h.layer, hits[top]!.layer) >= 0) top = i;
@@ -525,7 +527,7 @@ export class Context {
   }
 
   /** Registers `rect` as control `id` for this frame and returns how it was used. */
-  interact(id: string, rect: Rect, sense: Sense, clip: Rect = Rect.EVERYTHING, text?: TextKind): Response {
+  interact(id: string, rect: Rect, sense: Sense, clip: Rect = Rect.EVERYTHING, text?: TextKind, finger?: Rect): Response {
     if (this.inert) {
       return {
         id, rect, hovered: false, held: false, pressed: false, released: false,
@@ -533,7 +535,7 @@ export class Context {
       };
     }
     const visible = rect.intersect(clip);
-    if (visible.width() > 0 && visible.height() > 0) this.hits.push({ id, rect: visible, sense, layer: this.current, text });
+    if (visible.width() > 0 && visible.height() > 0) this.hits.push({ id, rect: visible, sense, layer: this.current, text, finger: finger?.intersect(clip) });
     const hovered = this.hovered === id && (this.active === null || this.active === id);
     const held = this.active === id && (this.down || this.releasedNow);
     const focused = this.focus === id;

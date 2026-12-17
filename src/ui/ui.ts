@@ -878,7 +878,8 @@ export class Ui {
 
     // The bar from where it was last frame, so dragging it lands on what was drawn.
     const bar = this.scrollBar(area, view);
-    const grab = bar && bar.travel > 0 && ctx.interact(`${id}/bar`, bar.hit, 'drag', this.clip);
+    // A mouse takes the whole track; a finger only the thumb, so a swipe near the edge scrolls the content.
+    const grab = bar && bar.travel > 0 && ctx.interact(`${id}/bar`, bar.hit, 'drag', this.clip, undefined, bar.thumb);
     if (grab && bar && grab.pointer && (grab.held || grab.released)) {
       if (grab.pressed) {
         const y = ctx.pressOrigin().y - bar.top;
@@ -945,7 +946,8 @@ export class Ui {
     const travel = track - length;
     const top = trackTop + travel * Math.min(Math.max(offset / max, 0), 1);
     const hit = new Rect(vec2(view.max.x - 14, trackTop), vec2(view.max.x, trackTop + track));
-    return { top, length, trackTop, travel, hit };
+    const thumb = new Rect(vec2(view.max.x - 14, top), vec2(view.max.x, top + length));
+    return { top, length, trackTop, travel, hit, thumb };
   }
 
   /**

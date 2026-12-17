@@ -136,9 +136,27 @@ test('a thumb drag keeps the grab point and applies the final movement on releas
   assert.equal(area.offset, area.max());
 });
 
+test('a finger swiping along the track scrolls the content instead of jumping the thumb', () => {
+  const { ctx, area, draw } = scrollFixture();
+  ctx.pointerDown(vec2(314, 150), true);
+  draw();
+  ctx.pointerMove(vec2(314, 100));
+  draw();
+  assert.ok(Math.abs(area.offset - 50) < 1, `follows the finger, at ${area.offset}`);
+});
+
+test('a finger on the thumb still drags it', () => {
+  const { ctx, area, draw } = scrollFixture();
+  ctx.pointerDown(vec2(314, 31), true);
+  draw();
+  ctx.pointerMove(vec2(314, 106));
+  draw();
+  assert.equal(area.offset, area.max() / 2);
+});
+
 test('a quick track tap works even when both events arrive in one frame', () => {
   const { ctx, area, draw } = scrollFixture();
-  ctx.pointerDown(vec2(314, 225), true);
+  ctx.pointerDown(vec2(314, 225));
   ctx.pointerUp(vec2(314, 225));
   draw();
   assert.equal(area.offset, area.max());
