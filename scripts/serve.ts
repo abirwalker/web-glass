@@ -11,7 +11,7 @@ const types: Record<string, string> = {
 
 const server = http.createServer(async (req, res) => {
   const path = decodeURIComponent((req.url ?? '/').split('?')[0]!);
-  const file = normalize(join(root, path === '/' ? 'demo/index.html' : path));
+  const file = normalize(join(root, path === '/' ? 'demo/glass.html' : path));
   // Only files inside the repository.
   if (!file.startsWith(root)) {
     res.statusCode = 403;
