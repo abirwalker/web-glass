@@ -27,7 +27,7 @@
     "coverage": "node --test --experimental-test-coverage --test-coverage-lines=95 --test-coverage-branches=88 --test-coverage-functions=90 \"src/**/*.test.ts\""
   },
   "devDependencies": {
-    "@types/node": "^25.9.13",
+    "@types/node": "^26.6.12",
     "typescript": "^7.0.2"
   }
 }
