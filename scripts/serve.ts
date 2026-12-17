@@ -15,7 +15,8 @@ const server = http.createServer(async (req, res) => {
   // Only files inside the repository.
   if (!file.startsWith(root)) {
     res.statusCode = 403;
-    return res.end();
+    res.end();
+    return;
   }
   try {
     const body = await readFile(file);
