@@ -18,6 +18,8 @@ export interface SliderOptions {
   max?: number;
   /** Snap to multiples of this. */
   step?: number;
+  /** How a screen reader reads a value. The default reads a smooth slider from 0 to 1 as a percentage. */
+  text?: (value: number) => string;
   /** Enlarges track and thumb. */
   scale?: number;
   /** Color of the filled part. The default is the theme's accent. */
@@ -49,6 +51,7 @@ export class Slider {
   readonly min: number;
   readonly max: number;
   readonly step: number | null;
+  readonly text: ((value: number) => string) | null;
   readonly scale: number;
   readonly tint: Color | null;
   readonly knob: Color | null;
@@ -64,6 +67,7 @@ export class Slider {
     this.min = options.min ?? 0;
     this.max = options.max ?? 1;
     this.step = options.step ?? null;
+    this.text = options.text ?? null;
     this.scale = options.scale ?? 1;
     this.tint = options.tint ?? null;
     this.knob = options.knob ?? null;

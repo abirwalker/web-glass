@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { rect, vec2 } from '../geometry.ts';
 import { Button } from '../widgets/button.ts';
-import { Checkbox } from '../widgets/checkbox.ts';
+import { Checkbox, RadioGroup } from '../widgets/checkbox.ts';
 import { Segmented } from '../widgets/segmented.ts';
 import { Slider } from '../widgets/slider.ts';
 import { Switch } from '../widgets/switch.ts';
@@ -86,4 +86,39 @@ test('what a screen reader does reaches the controls in the next frame', () => {
   ctx.accessAction(host.find('Volume').id, { kind: 'focus' });
   run();
   assert.equal(host.focus, host.find('Volume').id);
+});
+
+test('a slider reads a fraction as a percentage, or as its own text', () => {
+  const tint = new Slider(0.35);
+  const scene = new Slider(2, { min: 1, max: 6, step: 1, text: v => `${v} of 6` });
+  const steps = new Slider(2, { min: 1, max: 6, step: 1 });
+  const { host, run } = setup(ui => {
+    ui.name('Tint').slider(tint);
+    ui.name('Scene').slider(scene);
+    ui.name('Steps').slider(steps);
+  });
+  run();
+  assert.equal(host.find('Tint').valueText, '35%');
+  assert.equal(host.find('Scene').valueText, '2 of 6');
+  assert.equal(host.find('Steps').valueText, undefined);
+});
+
+test('a named segmented control or radio group holds its parts under that name', () => {
+  const kind = new Segmented(['Day', 'Night'], 0, l => l.length * 10);
+  const place = new RadioGroup(['Top', 'Bottom']);
+  const after = new Button('After');
+  const { host, run } = setup(ui => {
+    ui.name('Theme').segmented(kind);
+    ui.name('Bar').radios(place);
+    ui.button(after);
+  });
+  run();
+  const theme = host.find('Theme');
+  assert.equal(theme.role, 'radiogroup');
+  assert.deepEqual(theme.owns, [host.find('Day').id, host.find('Night').id]);
+  const bar = host.find('Bar');
+  assert.equal(bar.role, 'radiogroup');
+  assert.deepEqual(bar.owns, [host.find('Top').id, host.find('Bottom').id]);
+  // The name is used up by the group, not carried on to the next control.
+  assert.equal(host.find('After').role, 'button');
 });

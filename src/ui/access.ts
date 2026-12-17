@@ -9,7 +9,7 @@ import type { Rect } from '../geometry.ts';
 /** What a control is, by its ARIA role. `text` is a label, `img` a picture, `dialog`/`alertdialog` modals, `status` a live announcement. */
 export type Role =
   | 'button' | 'link' | 'checkbox' | 'radio' | 'switch' | 'slider' | 'tab' | 'menuitem' | 'menuitemcheckbox'
-  | 'textbox' | 'progressbar' | 'text' | 'img' | 'dialog' | 'alertdialog' | 'status';
+  | 'textbox' | 'progressbar' | 'text' | 'img' | 'dialog' | 'alertdialog' | 'status' | 'radiogroup' | 'tablist';
 
 export interface AccessInfo {
   readonly role: Role;
@@ -23,6 +23,10 @@ export interface AccessInfo {
   readonly max?: number;
   /** Between the values a slider can take; none for a smooth one. */
   readonly step?: number;
+  /** How a slider's value reads, such as "3 of 6", when the number alone would not say it. */
+  readonly valueText?: string;
+  /** For a group: the ids of the controls it holds, which read under its label. */
+  readonly owns?: readonly string[];
   /** For a button that opens a menu: whether the menu is open. */
   readonly expanded?: boolean;
   /** For a text box: what it holds, and whether it takes several lines. */

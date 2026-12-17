@@ -172,6 +172,12 @@ class AccessMirror implements AccessHost {
       before = el;
       this.fill(el, n);
     }
+    // Groups own their parts by element id, so the mirror stays flat and in reading order.
+    for (const n of nodes) {
+      if (!n.owns) continue;
+      const ids = n.owns.map(id => this.elements.get(id)?.el.id).filter(id => !!id);
+      setAttr(this.elements.get(n.id)!.el, 'aria-owns', ids.join(' ') || null);
+    }
     let removedFocused = false;
     for (const [id, { el }] of this.elements) {
       if (seen.has(id)) continue;
@@ -211,7 +217,7 @@ class AccessMirror implements AccessHost {
       input.tabIndex = -1;
       input.addEventListener('input', () => ctx.accessAction(id, { kind: 'set', value: Number(input.value) }));
       el = input;
-    } else if (n.role === 'text' || n.role === 'progressbar' || n.role === 'img' || n.role === 'dialog' || n.role === 'alertdialog' || n.role === 'status') {
+    } else if (n.role === 'text' || n.role === 'progressbar' || n.role === 'img' || n.role === 'dialog' || n.role === 'alertdialog' || n.role === 'status' || n.role === 'radiogroup' || n.role === 'tablist') {
       el = document.createElement('div');
     } else {
       el = document.createElement(n.role === 'textbox' ? 'div' : 'button');
@@ -224,6 +230,7 @@ class AccessMirror implements AccessHost {
       if (this.focus !== whole) ctx.accessAction(whole, { kind: 'focus' });
     });
     Object.assign(el.style, { position: 'absolute', margin: '0', padding: '0', border: '0', overflow: 'hidden', whiteSpace: 'nowrap' });
+    el.id = `web-glass-${++elementSerial}`;
     this.elements.set(id, { el, role: n.role });
     return el;
   }
@@ -238,15 +245,14 @@ class AccessMirror implements AccessHost {
       setAttr(el, 'step', n.step === undefined ? 'any' : String(n.step));
       if (el.value !== String(n.value)) el.value = String(n.value ?? 0);
       setAttr(el, 'aria-label', n.label || null);
-      // A smooth slider from 0 to 1 is a fraction, which reads better as a percentage.
-      const fraction = n.step === undefined && (n.min ?? 0) === 0 && (n.max ?? 1) === 1;
-      setAttr(el, 'aria-valuetext', fraction ? `${Math.round((n.value ?? 0) * 100)}%` : null);
+      setAttr(el, 'aria-valuetext', n.valueText ?? null);
       return;
     }
     const dialog = n.role === 'dialog' || n.role === 'alertdialog';
-    const text = n.role === 'textbox' ? (n.text ?? '') : n.role === 'img' || dialog ? '' : n.label;
+    const group = n.role === 'radiogroup' || n.role === 'tablist';
+    const text = n.role === 'textbox' ? (n.text ?? '') : n.role === 'img' || dialog || group ? '' : n.label;
     if (el.textContent !== text) el.textContent = text;
-    const named = n.role === 'textbox' || n.role === 'img' || dialog || (n.role === 'progressbar' && n.label);
+    const named = n.role === 'textbox' || n.role === 'img' || dialog || group || (n.role === 'progressbar' && n.label);
     setAttr(el, 'aria-label', named ? n.label || null : null);
     setAttr(el, 'aria-modal', dialog ? 'true' : null);
     setAttr(el, 'aria-live', n.role === 'status' ? 'polite' : null);
@@ -263,6 +269,8 @@ class AccessMirror implements AccessHost {
     }
   }
 }
+
+let elementSerial = 0;
 
 function setStyle(el: HTMLElement, style: Record<string, string>) {
   for (const [k, v] of Object.entries(style)) if (el.style.getPropertyValue(k) !== v) el.style.setProperty(k, v);

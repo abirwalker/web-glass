@@ -55,7 +55,7 @@ const tint = new Slider(theme.glassTint);
 const SCENES = 6;
 // "Orange clouds over mountains" by Nitish Meena, CC0, from Wikimedia Commons. Relative to the built script in dist/demo.
 const photo = await Picture.load(new URL('../../demo/photo.jpg', import.meta.url).href).catch(() => null);
-const scenes = new Slider(1, { min: 1, max: SCENES, step: 1 });
+const scenes = new Slider(1, { min: 1, max: SCENES, step: 1, text: v => `${v} of ${SCENES}` });
 const animate = new Switch(true);
 const measureLabel = (label: string, size: number) => renderer.text.layout(label, { size, weight: 600 }).width;
 const PANELS = [Material.THICK, Material.REGULAR, Material.CLEAR];
@@ -229,13 +229,13 @@ function panelContent(ui: Ui) {
   });
   ui.space(8);
   ui.strong('Panel');
-  ui.segmented(panelKind);
+  ui.name('Panel').segmented(panelKind);
   ui.space(8);
   ui.checkbox(cycle);
   ui.name('Time to the next backdrop').progress(cycle.on ? cycled / CYCLE : 0);
   ui.space(8);
   ui.strong('Tab bar');
-  ui.radios(tabPlace);
+  ui.name('Tab bar').radios(tabPlace);
   ui.space(8);
   if (ui.link('Abir Walker on GitHub')) open('https://github.com/abirwalker', '_blank', 'noopener');
   if (ui.link('rust-glass on GitHub')) open('https://github.com/MasterKPG/rust-glass', '_blank', 'noopener');
@@ -345,7 +345,7 @@ function frame(now: number) {
   for (const panel of panels) drawPanel(panel, dt);
   ui.sheet(demoSheet, s => {
     s.strong('Placement');
-    if (s.segmented(sheetPlacement)) demoSheet.placement = sheetPlacement.selected === 0 ? 'center' : 'bottom';
+    if (s.name('Placement').segmented(sheetPlacement)) demoSheet.placement = sheetPlacement.selected === 0 ? 'center' : 'bottom';
     s.space(8);
     s.secondary('Press Escape or click outside to close.');
     s.secondary('Tab stays inside while open.');

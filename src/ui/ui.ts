@@ -320,23 +320,30 @@ export class Ui {
   radios(group: RadioGroup): boolean {
     this.ctx.claim(group, 'RadioGroup');
     const before = group.selected;
+    const name = this.pendingName;
+    this.pendingName = null;
+    const rows: { id: string; rect: Rect }[] = [];
     this.vertical(this.availableWidth(), col => {
       col.spacing = 4;
       group.labels.forEach((label, i) => {
-        col.checkRow(label, { role: 'radio', label, checked: group.selected === i }, (r, rect) => {
+        rows.push(col.checkRow(label, { role: 'radio', label, checked: group.selected === i }, (r, rect) => {
           if (r.pointer) group.pointer(i, r.pointer, r.hovered);
           if (r.pressed && r.pointer) group.press(i, r.pointer);
           if (r.released && r.pointer) group.release(i, r.pointer, r.hovered);
           if (r.clicked) group.selected = i;
           return group.frame(i, rect, this.ctx.theme, col.surface, this.ctx.dt, this.ctx.adapter);
-        });
+        }));
       });
     });
+    if (name && rows.length) {
+      const area = new Rect(rows[0]!.rect.min, rows[rows.length - 1]!.rect.max);
+      this.ctx.describe(`${rows[0]!.id}/group`, area, { role: 'radiogroup', label: name, owns: rows.map(r => r.id) });
+    }
     return group.selected !== before;
   }
 
   // A box and its label in a row, clickable as a whole; `step` routes input and steps the box.
-  private checkRow(label: string, info: AccessInfo, step: (r: Response, rect: Rect) => CheckFrame) {
+  private checkRow(label: string, info: AccessInfo, step: (r: Response, rect: Rect) => CheckFrame): { id: string; rect: Rect } {
     const ctx = this.ctx;
     const glyphs = ctx.paint.glyphs;
     const l = glyphs?.layout(label, { size: ctx.theme.bodySize }) ?? null;
@@ -354,6 +361,7 @@ export class Ui {
     if (l) p.text(vec2(rect.min.x + CHECK_BOX + CHECK_GAP, rect.center().y - l.height * 0.5), l, this.surface.textColor());
     this.focusRing(id, f.box, f.corner);
     if (f.moving) ctx.requestRepaint();
+    return { id, rect };
   }
 
   /**
@@ -730,11 +738,13 @@ export class Ui {
   // Describes the parts of a control that picks one of `labels`, side by side in `rect`, and
   // picks the one a screen reader clicks.
   private describeParts(id: string, rect: Rect, labels: readonly string[], pick: (i: number) => void, selected: () => number, role: 'radio' | 'tab' = 'radio') {
-    // Each part reads by its own label, so a name given to the whole goes unused.
+    // A name given to the whole labels a group that holds the parts.
+    const name = this.pendingName;
     this.pendingName = null;
     labels.forEach((_, i) => {
       if (this.ctx.takeAccessClick(`${id}#${i}`)) pick(i);
     });
+    if (name) this.ctx.describe(`${id}/group`, rect, { role: role === 'tab' ? 'tablist' : 'radiogroup', label: name, owns: labels.map((_, i) => `${id}#${i}`) });
     const w = rect.width() / labels.length;
     labels.forEach((label, i) => {
       const r = Rect.fromMinSize(vec2(rect.min.x + w * i, rect.min.y), vec2(w, rect.height()));
@@ -752,7 +762,9 @@ export class Ui {
     const before = slider.value;
     const set = this.ctx.takeAccessValue(id);
     if (set !== null) slider.value = Math.min(Math.max(set, slider.min), slider.max);
-    this.describe(id, rect, { role: 'slider', label: '', value: slider.value, min: slider.min, max: slider.max, step: slider.step ?? undefined });
+    const fraction = slider.step === null && slider.min === 0 && slider.max === 1;
+    const valueText = slider.text?.(slider.value) ?? (fraction ? `${Math.round(slider.value * 100)}%` : undefined);
+    this.describe(id, rect, { role: 'slider', label: '', value: slider.value, min: slider.min, max: slider.max, step: slider.step ?? undefined, valueText });
     if (r.pressed && r.pointer) slider.press(r.pointer.x);
     if (r.held && r.pointer) slider.drag(r.pointer.x);
     if (r.released) slider.release();
