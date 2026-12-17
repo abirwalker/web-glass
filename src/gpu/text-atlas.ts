@@ -11,6 +11,7 @@
 import { ICON_STROKE, ICONS, type Icon } from '../icon.ts';
 import { cssFont, type AtlasEntry, type GlyphSource, type TextLayout, type TextStyle } from './text.ts';
 
+const MAX_LAYOUTS = 4096;
 const SIZE = 2048;
 // Room around each label for antialiasing and the linear filter.
 const PAD = 2;
@@ -39,6 +40,8 @@ export class TextAtlas implements GlyphSource {
     const key = `${cssFont(style, style.size)}|${text}`;
     let l = this.layouts.get(key);
     if (!l) {
+      // Typing makes a new label of each line it changes, so the measures are forgotten now and then.
+      if (this.layouts.size >= MAX_LAYOUTS) this.layouts.clear();
       this.ctx.font = cssFont(style, style.size);
       const m = this.ctx.measureText(text);
       l = { text, style, width: m.width, height: m.fontBoundingBoxAscent + m.fontBoundingBoxDescent, ascent: m.fontBoundingBoxAscent };
