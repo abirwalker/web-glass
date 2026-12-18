@@ -1419,6 +1419,32 @@ export class Ui {
     return out;
   }
 
+  /**
+   * Draws only the visible fixed-height rows and two extra rows for scrolling.
+   * Height excludes spacing. Keep persistent controls outside the callback, keyed by index.
+   */
+  scrollRows(area: ScrollArea, rowHeight: number, count: number, draw: (row: Ui, index: number) => void): void {
+    const stride = rowHeight + this.spacing;
+    if (!Number.isSafeInteger(count) || count < 0 || !(rowHeight > 0 && stride > 0 && Number.isFinite(stride))) {
+      throw new RangeError('Expected a nonnegative row count and positive finite row height and stride');
+    }
+    this.scroll(area, body => {
+      const width = body.availableWidth();
+      const bounds = body.allocate(vec2(width, count ? count * stride - body.spacing : 0));
+      if (body.clip.height() <= 0) return;
+      const first = Math.max(0, Math.floor((body.clip.min.y - bounds.min.y) / stride));
+      const end = Math.min(count, first + Math.ceil(body.clip.height() / stride) + 2);
+      for (let i = first; i < end; i++) {
+        const origin = vec2(bounds.min.x, bounds.min.y + i * stride);
+        // A control keeps its identity when a different row scrolls into the first slot.
+        const row = new Ui(body.ctx, Rect.fromMinSize(origin, vec2(width, rowHeight)), `${body.id}/row/${i}`, body.surface);
+        row.spacing = body.spacing;
+        row.clip = body.clip;
+        draw(row, i);
+      }
+    });
+  }
+
   // Draws the scroll bar of `area` over `view` as `f` has it, and asks for the frames it needs.
   private drawScrollBar(area: ScrollArea, view: Rect, f: ScrollFrame) {
     const ctx = this.ctx;

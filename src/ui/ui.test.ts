@@ -161,3 +161,43 @@ test('a quick track tap works even when both events arrive in one frame', () => 
   draw();
   assert.equal(area.offset, area.max());
 });
+
+test('virtual rows keep their positions and ids while measuring the entire list', () => {
+  const ctx = new Context();
+  const area = new ScrollArea({ height: 90, padding: { x: 8, y: 6 } });
+  const draw = (count = 100000) => frame(ctx, ui => {
+    ui.spacing = 4;
+    const rows = new Map<number, { id: string; y: number }>();
+    ui.scrollRows(area, 26, count, (row, i) => {
+      assert.equal(row.availableWidth(), 284);
+      assert.equal(row.availableHeight(), 26);
+      assert.equal(row.spacing, 4);
+      rows.set(i, { id: row.nextId(), y: row.maxRect.min.y });
+    });
+    return rows;
+  });
+  const top = draw();
+  assert.deepEqual([...top.keys()], [0, 1, 2, 3, 4]);
+  assert.equal(top.get(0)?.y, 26);
+  assert.equal(area.max(), 3000000 - 4 + 12 - 90);
+  area.jump(37, clock);
+  const moved = draw();
+  assert.equal(moved.get(1)?.id, top.get(1)?.id);
+  assert.equal(moved.get(1)?.y, 19);
+  assert.equal(moved.has(0), false);
+  area.jump(area.max(), clock);
+  const bottom = draw();
+  assert.equal(bottom.get(99999)?.y, 78);
+  assert.equal(bottom.size, 3);
+  assert.equal(draw(0).size, 0);
+  assert.equal(area.max(), 0);
+});
+
+test('virtual rows reject invalid dimensions before drawing', () => {
+  const ctx = new Context();
+  frame(ctx, ui => {
+    for (const [height, count] of [[0, 1], [Infinity, 1], [20, -1], [20, 1.5]] as const) {
+      assert.throws(() => ui.scrollRows(new ScrollArea(), height, count, () => assert.fail()), RangeError);
+    }
+  });
+});
