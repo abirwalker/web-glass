@@ -34,8 +34,8 @@ export class TextAtlas implements GlyphSource {
   private readonly entries = new Map<string, { entry: AtlasEntry; shelf: Shelf }>();
   private readonly shelves: Shelf[] = [];
   private frame = 0;
-  // Regions drawn since the last upload: x, y, width, height.
-  private dirty: [number, number, number, number][] = [];
+  // Regions drawn since the last upload: x, y, width, height and optional premultiplied pixels.
+  private dirty: [number, number, number, number, Uint8ClampedArray<ArrayBuffer>?][] = [];
 
   layout(text: string, style: TextStyle): TextLayout {
     const key = `${cssFont(style, style.size)}|${text}`;
@@ -66,13 +66,13 @@ export class TextAtlas implements GlyphSource {
     const { x, shelf } = at;
     const y = shelf.y;
     const ascent = Math.ceil(m.fontBoundingBoxAscent);
-    if (dark) this.drawDark(layout.text, font, x, y, w, h, ascent);
+    if (dark) this.dirty.push([x, y, w, h, this.drawDark(layout.text, font, w, h, ascent)]);
     else {
       ctx.fillStyle = '#fff';
       ctx.textBaseline = 'alphabetic';
       ctx.fillText(layout.text, x + PAD, y + PAD + ascent);
+      this.dirty.push([x, y, w, h]);
     }
-    this.dirty.push([x, y, w, h]);
     const e: AtlasEntry = {
       uv: [x / SIZE, y / SIZE, (x + w) / SIZE, (y + h) / SIZE],
       size: [w, h],
@@ -84,7 +84,11 @@ export class TextAtlas implements GlyphSource {
   }
 
   upload(device: GPUDevice, texture: GPUTexture) {
-    for (const [x, y, w, h] of this.dirty) {
+    for (const [x, y, w, h, pixels] of this.dirty) {
+      if (pixels) {
+        device.queue.writeTexture({ texture, origin: { x, y } }, pixels, { bytesPerRow: w * 4 }, [w, h]);
+        continue;
+      }
       device.queue.copyExternalImageToTexture(
         { source: this.canvas, origin: { x, y } },
         { texture, origin: { x, y }, premultipliedAlpha: true },
@@ -124,8 +128,7 @@ export class TextAtlas implements GlyphSource {
     return e;
   }
 
-  // Black on white in the scratch canvas, then its darkness as the alpha of white in the atlas.
-  private drawDark(text: string, font: string, x: number, y: number, w: number, h: number, ascent: number) {
+  private drawDark(text: string, font: string, w: number, h: number, ascent: number) {
     if (this.scratch.width < w || this.scratch.height < h) {
       this.scratch.width = Math.max(this.scratch.width, w);
       this.scratch.height = Math.max(this.scratch.height, h);
@@ -139,11 +142,11 @@ export class TextAtlas implements GlyphSource {
     s.fillText(text, PAD, PAD + ascent);
     const pixels = s.getImageData(0, 0, w, h);
     const p = pixels.data;
+    // Match the premultiplied white coverage of a canvas upload.
     for (let i = 0; i < p.length; i += 4) {
-      p[i + 3] = 255 - p[i]!;
-      p[i] = p[i + 1] = p[i + 2] = 255;
+      p[i] = p[i + 1] = p[i + 2] = p[i + 3] = 255 - p[i]!;
     }
-    this.ctx.putImageData(pixels, x, y);
+    return p;
   }
 
   private lookup(key: string) {
