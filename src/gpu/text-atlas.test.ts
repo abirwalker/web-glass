@@ -4,11 +4,15 @@ import { TextAtlas } from './text-atlas.ts';
 
 function setup(width: number, height: number) {
   const clears: number[][] = [];
+  const writes: number[][] = [];
+  let copies = 0;
   class Canvas {
     getContext() { return this; }
     measureText() { return { width, fontBoundingBoxAscent: height, fontBoundingBoxDescent: 0 }; }
     fillText() {}
+    fillRect() {}
     clearRect(...bounds: number[]) { clears.push(bounds); }
+    getImageData() { return { data: new Uint8ClampedArray([0, 0, 0, 255, 170, 170, 170, 255, 255, 255, 255, 255]) }; }
   }
   const original = globalThis.OffscreenCanvas;
   globalThis.OffscreenCanvas = Canvas as unknown as typeof OffscreenCanvas;
@@ -19,11 +23,14 @@ function setup(width: number, height: number) {
     if (original) globalThis.OffscreenCanvas = original;
     else Reflect.deleteProperty(globalThis, 'OffscreenCanvas');
   }
-  const queue = { copyExternalImageToTexture() {} };
+  const queue = {
+    writeTexture(_: unknown, pixels: Uint8ClampedArray) { writes.push([...pixels]); },
+    copyExternalImageToTexture() { copies++; },
+  };
   return {
-    entry: (text: string) => atlas.entry(atlas.layout(text, { size: 16 }), 16, false),
+    entry: (text: string, dark = false) => atlas.entry(atlas.layout(text, { size: 16 }), 16, dark),
     upload: () => atlas.upload({ queue } as unknown as GPUDevice, {} as GPUTexture),
-    clears,
+    clears, writes, copies: () => copies,
   };
 }
 
@@ -42,4 +49,17 @@ test('a full atlas reuses stale space before drawing without displacing this fra
   upload();
   assert.equal(entry('fresh'), fresh);
   assert.ok(entry('old'));
+});
+
+test('dark coverage is premultiplied once and cached alongside canvas labels', () => {
+  const { entry, upload, writes, copies } = setup(12, 10);
+  const dark = entry('a', true);
+  const light = entry('a');
+  assert.notDeepEqual(dark?.uv, light?.uv);
+  upload();
+  assert.equal(entry('a', true), dark);
+  assert.equal(entry('a'), light);
+  upload();
+  assert.equal(copies(), 1);
+  assert.deepEqual(writes, [[255, 255, 255, 255, 85, 85, 85, 85, 0, 0, 0, 0]]);
 });
