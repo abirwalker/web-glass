@@ -20,6 +20,8 @@ interface Shelf {
   y: number;
   height: number;
   x: number;
+  keys: string[];
+  frame: number;
 }
 
 export class TextAtlas implements GlyphSource {
@@ -29,10 +31,9 @@ export class TextAtlas implements GlyphSource {
   private readonly scratch = new OffscreenCanvas(256, 64);
   private readonly scratchCtx = this.scratch.getContext('2d', { willReadFrequently: true })!;
   private readonly layouts = new Map<string, TextLayout>();
-  private readonly entries = new Map<string, AtlasEntry>();
-  private shelves: Shelf[] = [];
-  private bottom = 0;
-  private full = false;
+  private readonly entries = new Map<string, { entry: AtlasEntry; shelf: Shelf }>();
+  private readonly shelves: Shelf[] = [];
+  private frame = 0;
   // Regions drawn since the last upload: x, y, width, height.
   private dirty: [number, number, number, number][] = [];
 
@@ -53,7 +54,7 @@ export class TextAtlas implements GlyphSource {
   entry(layout: TextLayout, px: number, dark: boolean): AtlasEntry | null {
     const font = cssFont(layout.style, px);
     const key = `${dark ? 'd' : 'l'}|${font}|${layout.text}`;
-    const known = this.entries.get(key);
+    const known = this.lookup(key);
     if (known) return known;
     const ctx = this.ctx;
     ctx.font = font;
@@ -61,11 +62,9 @@ export class TextAtlas implements GlyphSource {
     const w = Math.ceil(m.width) + 2 * PAD;
     const h = Math.ceil(m.fontBoundingBoxAscent + m.fontBoundingBoxDescent) + 2 * PAD;
     const at = this.place(w, h);
-    if (!at) {
-      this.full = true;
-      return null;
-    }
-    const [x, y] = at;
+    if (!at) return null;
+    const { x, shelf } = at;
+    const y = shelf.y;
     const ascent = Math.ceil(m.fontBoundingBoxAscent);
     if (dark) this.drawDark(layout.text, font, x, y, w, h, ascent);
     else {
@@ -79,14 +78,11 @@ export class TextAtlas implements GlyphSource {
       size: [w, h],
       offset: [-PAD, -PAD - ascent],
     };
-    this.entries.set(key, e);
+    shelf.keys.push(key);
+    this.entries.set(key, { entry: e, shelf });
     return e;
   }
 
-  /**
-   * Copies what was drawn since the last call into `texture`. When the atlas filled up during
-   * the frame it starts over, and the labels missing from this frame are drawn from the next.
-   */
   upload(device: GPUDevice, texture: GPUTexture) {
     for (const [x, y, w, h] of this.dirty) {
       device.queue.copyExternalImageToTexture(
@@ -96,26 +92,18 @@ export class TextAtlas implements GlyphSource {
       );
     }
     this.dirty = [];
-    if (this.full) {
-      this.ctx.clearRect(0, 0, SIZE, SIZE);
-      this.entries.clear();
-      this.shelves = [];
-      this.bottom = 0;
-      this.full = false;
-    }
+    this.frame++;
   }
 
   icon(icon: Icon, px: number): AtlasEntry | null {
     const key = `i|${icon}|${px}`;
-    const known = this.entries.get(key);
+    const known = this.lookup(key);
     if (known) return known;
     const w = px + 2 * PAD;
     const at = this.place(w, w);
-    if (!at) {
-      this.full = true;
-      return null;
-    }
-    const [x, y] = at;
+    if (!at) return null;
+    const { x, shelf } = at;
+    const y = shelf.y;
     const ctx = this.ctx;
     ctx.save();
     ctx.translate(x + PAD, y + PAD);
@@ -131,7 +119,8 @@ export class TextAtlas implements GlyphSource {
     ctx.restore();
     this.dirty.push([x, y, w, w]);
     const e: AtlasEntry = { uv: [x / SIZE, y / SIZE, (x + w) / SIZE, (y + w) / SIZE], size: [w, w], offset: [-PAD, -PAD] };
-    this.entries.set(key, e);
+    shelf.keys.push(key);
+    this.entries.set(key, { entry: e, shelf });
     return e;
   }
 
@@ -157,20 +146,50 @@ export class TextAtlas implements GlyphSource {
     this.ctx.putImageData(pixels, x, y);
   }
 
-  // The first shelf with room and a height close to `h`, or a new one below the others.
-  private place(w: number, h: number): [number, number] | null {
-    if (w > SIZE) return null;
-    for (const s of this.shelves) {
-      if (s.height >= h && s.height <= h * 1.3 && s.x + w <= SIZE) {
-        const x = s.x;
-        s.x += w;
-        return [x, s.y];
+  private lookup(key: string) {
+    const cached = this.entries.get(key);
+    if (!cached) return null;
+    cached.shelf.frame = this.frame;
+    return cached.entry;
+  }
+
+  private place(w: number, h: number) {
+    if (w > SIZE || h > SIZE) return null;
+    for (const shelf of this.shelves) {
+      if (shelf.height >= h && shelf.height <= h * 1.3 && shelf.x + w <= SIZE) {
+        const x = shelf.x;
+        shelf.x += w;
+        shelf.frame = this.frame;
+        return { x, shelf };
       }
     }
-    if (this.bottom + h > SIZE) return null;
-    const shelf = { y: this.bottom, height: h, x: w };
-    this.shelves.push(shelf);
-    this.bottom += h;
-    return [0, shelf.y];
+
+    // Quads already in the paint list reference their original texture coordinates.
+    // When the atlas fills, reclaim only shelves untouched since the last upload.
+    const last = this.shelves.at(-1);
+    const bottom = last ? last.y + last.height : 0;
+    if (bottom + h <= SIZE) {
+      const shelf: Shelf = { y: bottom, height: h, x: w, frame: this.frame, keys: [] };
+      this.shelves.push(shelf);
+      return { x: 0, shelf };
+    }
+    let y = 0;
+    let start = 0;
+    for (let i = 0; i <= this.shelves.length; i++) {
+      const next = this.shelves[i];
+      if (next && next.frame !== this.frame) continue;
+      if ((next?.y ?? SIZE) - y >= h) {
+        const shelf: Shelf = { y, height: h, x: w, frame: this.frame, keys: [] };
+        const removed = this.shelves.splice(start, i - start, shelf);
+        for (const old of removed) {
+          for (const key of old.keys) this.entries.delete(key);
+        }
+        if (removed.length) this.ctx.clearRect(0, y, SIZE, (next?.y ?? SIZE) - y);
+        return { x: 0, shelf };
+      }
+      if (next) y = next.y + next.height;
+      start = i + 1;
+    }
+    return null;
   }
 }
