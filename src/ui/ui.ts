@@ -1412,7 +1412,11 @@ export class Ui {
 
     const reveal = ctx.takeReveal(mark);
     const top = view.min.y - shown;
-    if (reveal) area.reveal(reveal.min.y - top, reveal.max.y - top, 12, now);
+    if (reveal) {
+      area.reveal(reveal.min.y - top, reveal.max.y - top, 12, now);
+      // The scroll frame already ran before layout found the focused control.
+      ctx.requestRepaint();
+    }
     if (area.measure(view.height(), ui.used().max.y - top + pad.y)) ctx.requestRepaint();
 
     this.drawScrollBar(area, view, f0);
