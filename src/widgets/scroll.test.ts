@@ -62,6 +62,63 @@ test('a wheel past the end bumps it and settles at the end', () => {
   assert.equal(a.offset, 1000);
 });
 
+test('wheel input accelerates gently and slows to an exact stop across refresh rates', () => {
+  for (const hz of [60, 120, 144]) {
+    const a = area();
+    a.wheel(120, 0.1);
+    const steps = [];
+    for (let i = 1; i <= hz; i++) {
+      const before = a.offset;
+      const { offset } = a.frame(1 / hz, 0.1 + i / hz, false, false);
+      assert.ok(offset >= before && offset <= 120);
+      steps.push(offset - before);
+    }
+    assert.ok(steps[0]! > 0 && steps[0]! < steps[1]!);
+    assert.ok(steps[1]! > steps[Math.floor(hz / 6)]!);
+    assert.ok(steps[0]! < 12, 'first frame travels less than 10% of the distance');
+    assert.equal(a.offset, 120);
+  }
+});
+
+test('wheel bursts and reversals retain the distance without crossing the new target', () => {
+  for (const delta of [80, -70, -120]) {
+    const a = area();
+    a.wheel(120, 0.1);
+    let { t } = run(a, 0.1, 3);
+    a.wheel(delta, t);
+    const target = 120 + delta;
+    for (let i = 0; i < 60; i++, t += DT) {
+      const before = a.offset;
+      const { offset } = a.frame(DT, t, false, false);
+      assert.ok(offset >= Math.min(before, target) && offset <= Math.max(before, target));
+    }
+    assert.equal(a.offset, target);
+  }
+});
+
+test('a focus reveal takes over from wheel easing without overshooting', () => {
+  const a = area();
+  a.measure(200, 20000);
+  a.wheel(120, 0.1);
+  const { t } = run(a, 0.1, 3);
+  a.reveal(15000, 15040, 0, t);
+  const first = a.frame(DT, t, false, false).offset;
+  assert.ok(first > 1484, 'focus keeps its faster response');
+  for (let i = 1; i <= 60; i++) assert.ok(a.frame(DT, t + i * DT, false, false).offset <= 14840);
+  assert.equal(a.offset, 14840);
+});
+
+test('reduced motion ends pending easing and clamps wheel input immediately', () => {
+  const a = area();
+  a.wheel(120, 0.1);
+  const { t } = run(a, 0.1, 2);
+  assert.equal(a.frame(DT, t, true, false).offset, 120);
+  a.wheel(2000, t + DT);
+  assert.equal(a.frame(DT, t + DT, true, false).offset, a.max());
+  a.reveal(0, 40, 0, t + 2 * DT);
+  assert.equal(a.frame(DT, t + 2 * DT, true, false).offset, 0);
+});
+
 test('reveal scrolls just far enough to show a span', () => {
   const a = area();
   a.reveal(500, 540, 12, 0.1);
