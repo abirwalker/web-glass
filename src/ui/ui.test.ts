@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { rect, vec2 } from '../geometry.ts';
+import { Button } from '../widgets/button.ts';
 import { Slider } from '../widgets/slider.ts';
 import { ScrollArea } from '../widgets/scroll.ts';
 import { Switch } from '../widgets/switch.ts';
@@ -200,4 +201,35 @@ test('virtual rows reject invalid dimensions before drawing', () => {
       assert.throws(() => ui.scrollRows(new ScrollArea(), height, count, () => assert.fail()), RangeError);
     }
   });
+});
+
+test('Tab crosses sparse virtual controls in both directions and exits the list', () => {
+  const ctx = new Context();
+  const area = new ScrollArea({ height: 140 });
+  const buttons = [new Button('First'), new Button('Middle'), new Button('After')];
+  const draw = () => frame(ctx, ui => {
+    let calls = 0;
+    ui.scrollRows(area, 48, 100000, (row, i) => {
+      calls++;
+      if (i === 0 || i === 50) row.button(buttons[i === 0 ? 0 : 1]!);
+      else row.label(String(i));
+    }, [0, 50]);
+    assert.ok(calls < 10);
+    ui.button(buttons[2]!);
+  });
+  const tab = (back = false) => {
+    assert.ok(ctx.keyDown('Tab', back));
+    draw();
+    for (let i = 0; i < 180 && ctx.nextRepaint() === 0; i++) draw();
+    return ctx.focused();
+  };
+  draw();
+  draw();
+  assert.equal(tab(), 'ui/1/row/0/1');
+  assert.equal(tab(), 'ui/1/row/50/1');
+  assert.ok(area.offset > 2400);
+  assert.equal(tab(), 'ui/2');
+  assert.equal(tab(true), 'ui/1/row/50/1');
+  assert.equal(tab(true), 'ui/1/row/0/1');
+  assert.equal(area.offset, 0);
 });
