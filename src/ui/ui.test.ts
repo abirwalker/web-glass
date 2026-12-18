@@ -83,6 +83,31 @@ test('Tab scrolls a control inside a scroll area into view, but not one outside 
   assert.ok(area.offset < 1, `scrolls to the first switch, at ${area.offset}`);
 });
 
+test('Tab wakes an idle scroll area to reveal the focused link', () => {
+  const ctx = new Context();
+  const area = new ScrollArea({ height: 100 });
+  const draw = () => frame(ctx, ui => ui.scroll(area, content => {
+    content.space(20);
+    content.link('First');
+    content.space(300);
+    content.link('Last');
+  }));
+  const settle = () => {
+    draw();
+    for (let i = 0; i < 180 && ctx.nextRepaint() === 0; i++) draw();
+    assert.notEqual(ctx.nextRepaint(), 0);
+  };
+  settle();
+  ctx.keyDown('Tab');
+  settle();
+  assert.equal(ctx.nextRepaint(), Infinity);
+  assert.equal(area.offset, 0);
+  ctx.keyDown('Tab');
+  settle();
+  assert.ok(area.max() > 0);
+  assert.equal(area.offset, area.max());
+});
+
 test('a widget drawn twice in one frame warns once, and one drawn each frame does not', () => {
   const ctx = new Context();
   const s = new Slider(0.5);
