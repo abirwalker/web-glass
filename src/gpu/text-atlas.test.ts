@@ -63,3 +63,25 @@ test('dark coverage is premultiplied once and cached alongside canvas labels', (
   assert.equal(copies(), 1);
   assert.deepEqual(writes, [[255, 255, 255, 255, 85, 85, 85, 85, 0, 0, 0, 0]]);
 });
+
+test('fragmented shelves reuse stale slots without moving active labels', () => {
+  const { entry, upload, clears } = setup(1020, 1020);
+  const a = entry('A')!;
+  const b = entry('B')!;
+  const c = entry('C')!;
+  const d = entry('D')!;
+  upload();
+  for (let i = 0; i < 3; i++) {
+    assert.equal(entry('A'), a);
+    assert.equal(entry('C'), c);
+    assert.deepEqual(entry('E')?.uv, b.uv);
+    assert.deepEqual(entry('F')?.uv, d.uv);
+    assert.equal(entry('G'), null);
+    upload();
+  }
+  assert.deepEqual(clears, [[1024, 0, 1024, 1024], [1024, 1024, 1024, 1024]]);
+  entry('E');
+  entry('F');
+  assert.deepEqual(entry('B')?.uv, a.uv);
+  assert.deepEqual(entry('D')?.uv, c.uv);
+});

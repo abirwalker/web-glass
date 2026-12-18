@@ -31,7 +31,7 @@ export class TextAtlas implements GlyphSource {
   private readonly scratch = new OffscreenCanvas(256, 64);
   private readonly scratchCtx = this.scratch.getContext('2d', { willReadFrequently: true })!;
   private readonly layouts = new Map<string, TextLayout>();
-  private readonly entries = new Map<string, { entry: AtlasEntry; shelf: Shelf }>();
+  private readonly entries = new Map<string, { entry: AtlasEntry; shelf: Shelf; frame: number }>();
   private readonly shelves: Shelf[] = [];
   private frame = 0;
   // Regions drawn since the last upload: x, y, width, height and optional premultiplied pixels.
@@ -79,7 +79,7 @@ export class TextAtlas implements GlyphSource {
       offset: [-PAD, -PAD - ascent],
     };
     shelf.keys.push(key);
-    this.entries.set(key, { entry: e, shelf });
+    this.entries.set(key, { entry: e, shelf, frame: this.frame });
     return e;
   }
 
@@ -124,7 +124,7 @@ export class TextAtlas implements GlyphSource {
     this.dirty.push([x, y, w, w]);
     const e: AtlasEntry = { uv: [x / SIZE, y / SIZE, (x + w) / SIZE, (y + w) / SIZE], size: [w, w], offset: [-PAD, -PAD] };
     shelf.keys.push(key);
-    this.entries.set(key, { entry: e, shelf });
+    this.entries.set(key, { entry: e, shelf, frame: this.frame });
     return e;
   }
 
@@ -152,7 +152,7 @@ export class TextAtlas implements GlyphSource {
   private lookup(key: string) {
     const cached = this.entries.get(key);
     if (!cached) return null;
-    cached.shelf.frame = this.frame;
+    cached.frame = cached.shelf.frame = this.frame;
     return cached.entry;
   }
 
@@ -192,6 +192,29 @@ export class TextAtlas implements GlyphSource {
       }
       if (next) y = next.y + next.height;
       start = i + 1;
+    }
+    // A single live label can pin a whole shelf. Reuse gaps without moving its UVs.
+    for (const shelf of this.shelves) {
+      if (shelf.height < h) continue;
+      const live = shelf.keys.filter(key => this.entries.get(key)!.frame === this.frame);
+      const left = (key: string) => this.entries.get(key)!.entry.uv[0] * SIZE;
+      live.sort((a, b) => left(a) - left(b));
+      let x = 0;
+      for (const key of live) {
+        if (left(key) - x >= w) break;
+        x = left(key) + this.entries.get(key)!.entry.size[0];
+      }
+      if (x + w > SIZE) continue;
+      shelf.keys = shelf.keys.filter(key => {
+        const start = left(key);
+        if (start >= x + w || start + this.entries.get(key)!.entry.size[0] <= x) return true;
+        this.entries.delete(key);
+        return false;
+      });
+      shelf.frame = this.frame;
+      shelf.x = Math.max(shelf.x, x + w);
+      this.ctx.clearRect(x, shelf.y, w, h);
+      return { x, shelf };
     }
     return null;
   }
