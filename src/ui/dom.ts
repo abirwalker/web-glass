@@ -175,7 +175,8 @@ class AccessMirror implements AccessHost {
       const el = this.element(n);
       // Kept in reading order, moving only what is out of place.
       const next: Element | null = before ? before.nextElementSibling : this.root.firstElementChild;
-      if (next !== el) this.root.insertBefore(el, next);
+      // Moving the focused node blurs it. Reorder its siblings around it as rows change.
+      if (next !== el && el !== document.activeElement) this.root.insertBefore(el, next);
       before = el;
       this.fill(el, n);
     }

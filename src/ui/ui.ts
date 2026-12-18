@@ -71,6 +71,17 @@ export interface MenuItemOptions {
 /** Seconds the pointer rests on a control before its tooltip shows. */
 export const TOOLTIP_WAIT = 0.45;
 
+function lowerBound(rows: readonly number[], index: number): number {
+  let lo = 0;
+  let hi = rows.length;
+  while (lo < hi) {
+    const mid = Math.floor((lo + hi) / 2);
+    if (rows[mid]! < index) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
 export class Ui {
   readonly ctx: Context;
   readonly id: string;
@@ -1420,10 +1431,12 @@ export class Ui {
   }
 
   /**
-   * Draws only the visible fixed-height rows and two extra rows for scrolling.
+   * Draws fixed-height rows around the viewport. For interactive lists, pass the sorted
+   * indices of rows with controls in tabRows. The first and last interactive rows on
+   * either side are also laid out so Tab and Shift+Tab can enter or leave the viewport.
    * Height excludes spacing. Keep persistent controls outside the callback, keyed by index.
    */
-  scrollRows(area: ScrollArea, rowHeight: number, count: number, draw: (row: Ui, index: number) => void): void {
+  scrollRows(area: ScrollArea, rowHeight: number, count: number, draw: (row: Ui, index: number) => void, tabRows: readonly number[] = []): void {
     const stride = rowHeight + this.spacing;
     if (!Number.isSafeInteger(count) || count < 0 || !(rowHeight > 0 && stride > 0 && Number.isFinite(stride))) {
       throw new RangeError('Expected a nonnegative row count and positive finite row height and stride');
@@ -1432,16 +1445,34 @@ export class Ui {
       const width = body.availableWidth();
       const bounds = body.allocate(vec2(width, count ? count * stride - body.spacing : 0));
       if (body.clip.height() <= 0) return;
-      const first = Math.max(0, Math.floor((body.clip.min.y - bounds.min.y) / stride));
+      const first = Math.min(count, Math.max(0, Math.floor((body.clip.min.y - bounds.min.y) / stride)));
       const end = Math.min(count, first + Math.ceil(body.clip.height() / stride) + 2);
-      for (let i = first; i < end; i++) {
+      const render = (i: number) => {
         const origin = vec2(bounds.min.x, bounds.min.y + i * stride);
         // A control keeps its identity when a different row scrolls into the first slot.
         const row = new Ui(body.ctx, Rect.fromMinSize(origin, vec2(width, rowHeight)), `${body.id}/row/${i}`, body.surface);
         row.spacing = body.spacing;
         row.clip = body.clip;
+        const mark = body.ctx.revealMark();
         draw(row, i);
-      }
+        if (body.ctx.revealMark() !== mark) {
+          // The focused row must still exist on the next frame, even across a large gap.
+          if (origin.y < body.clip.min.y || origin.y + rowHeight > body.clip.max.y) {
+            area.jump(i * stride, body.ctx.now());
+            body.ctx.requestRepaint();
+          }
+        }
+      };
+      const edges = (lo: number, hi: number) => {
+        const a = tabRows[lo];
+        const b = tabRows[hi - 1];
+        if (lo >= hi || a === undefined || b === undefined) return;
+        render(a);
+        if (b !== a) render(b);
+      };
+      if (tabRows.length) edges(lowerBound(tabRows, 0), lowerBound(tabRows, first));
+      for (let i = first; i < end; i++) render(i);
+      if (tabRows.length) edges(lowerBound(tabRows, end), lowerBound(tabRows, count));
     });
   }
 
