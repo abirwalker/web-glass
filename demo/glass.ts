@@ -43,6 +43,9 @@ function resize() {
 }
 addEventListener('resize', () => {
   resize();
+  const atHome = rowsPanel.target === rowsPanel.home;
+  rowsPanel.home = rowsHome();
+  rowsPanel.target = atHome ? rowsPanel.home : fitRows(rowsPanel.target);
   loop.wake();
 });
 resize();
@@ -163,7 +166,7 @@ const PANEL_CORNER = 28;
 interface Panel {
   readonly name: string;
   readonly title: string;
-  readonly home: Rect;
+  home: Rect;
   readonly spring: SpringRect;
   target: Rect;
   grab: Vec2;
@@ -311,12 +314,24 @@ function iconContent(ui: Ui) {
   }
 }
 
+function fitRows(box: Rect) {
+  const x = Math.max(0, Math.min(box.min.x, width - box.width()));
+  const y = Math.max(0, Math.min(box.min.y, height - box.height()));
+  return Rect.fromMinSize(vec2(x, y), box.size());
+}
+
+function rowsHome() {
+  return fitRows(width >= 1080 ? rect(792, 150, 260, 302) : rect(80, 416, 260, 190));
+}
+
+const rowsPanel = makePanel('rows', 'Virtual rows', rowsHome(), (ui, scroll) => {
+  ui.scrollRows(scroll, 28, 100_000, (row, i) => row.strong(`Row ${(i + 1).toLocaleString('en-US')} of 100,000`));
+});
+
 const panels = [
   makePanel('controls', 'Controls', rect(80, 90, 340, 302), (ui, scroll) => ui.scroll(scroll, panelContent)),
   makePanel('text', 'Notes and icons', rect(456, 120, 300, 302), (ui, scroll) => ui.scroll(scroll, textContent)),
-  makePanel('rows', 'Virtual rows', innerWidth >= 1080 ? rect(792, 150, 260, 302) : rect(80, 416, 260, 190), (ui, scroll) => {
-    ui.scrollRows(scroll, 28, 100_000, (row, i) => row.strong(`Row ${(i + 1).toLocaleString('en-US')} of 100,000`));
-  }),
+  rowsPanel,
 ];
 
 // A panel lies over the content and refracts everything it is dragged over. It is registered
@@ -324,7 +339,7 @@ const panels = [
 function drawPanel(panel: Panel, dt: number) {
   const layer = ctx.layer(panel.name, 'window');
   ctx.withLayer(layer, () => {
-    panel.spring.step(panel.target, Tuning.SMOOTH, Tuning.SMOOTH, dt);
+    if (panel.spring.step(panel.target, Tuning.SMOOTH, Tuning.SMOOTH, dt)) ctx.requestRepaint();
     const box = panel.spring.rect();
     const drag = ctx.interact(panel.name, box, 'drag');
     // From where the press began, which the pointer may have left within the same frame.
@@ -435,7 +450,7 @@ function frame(now: number) {
   const acted = ui.toast(toasts);
   if (acted !== null && acted === undoToastId && undoTargets) {
     panels.forEach((panel, i) => {
-      if (undoTargets?.[i]) panel.target = undoTargets[i]!;
+      if (undoTargets?.[i]) panel.target = panel === rowsPanel ? fitRows(undoTargets[i]!) : undoTargets[i]!;
     });
     undoTargets = null;
     undoToastId = null;
