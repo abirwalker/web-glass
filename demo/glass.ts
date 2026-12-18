@@ -1,5 +1,5 @@
-// Glass on WebGPU over a moving 2D canvas backdrop: two glass panels to drag, one of controls
-// whose thumbs lift into lenses and one of text to type, a row of glass buttons with a menu and
+// Glass on WebGPU over a moving 2D canvas backdrop: three glass panels to drag, one of controls
+// whose thumbs lift into lenses, one of text to type and one of virtual rows, a row of glass buttons with a menu and
 // tooltips, a tab bar whose selection flows like a drop, a clear circle and two drops that fuse.
 // The Photo backdrop is a picture the library draws itself, under the glass.
 import {
@@ -171,9 +171,9 @@ interface Panel {
   // Its content scrolls under its edges, fading out there.
   readonly scroll: ScrollArea;
   readonly menu: ContextMenu;
-  readonly content: (ui: Ui) => void;
+  readonly content: (ui: Ui, scroll: ScrollArea) => void;
 }
-function makePanel(name: string, title: string, home: Rect, content: (ui: Ui) => void): Panel {
+function makePanel(name: string, title: string, home: Rect, content: (ui: Ui, scroll: ScrollArea) => void): Panel {
   const scroll = new ScrollArea({ fade: 18, padding: { x: 24, y: 20 }, corner: PANEL_CORNER });
   const menu = new ContextMenu({ width: 220, label: `${title} panel actions` });
   return { name, title, home, spring: new SpringRect(home), target: home, grab: Vec2.ZERO, key: newKey(), scroll, menu, content };
@@ -194,7 +194,7 @@ const confirmResetBtn = new Button('Reset all panels', { kind: 'tinted', tint: C
 const closeSheetBtn = new Button('Done', { kind: 'prominent' });
 const resetAlert = new Alert({
   title: 'Reset all panels?',
-  message: 'Both panels will glide back to their starting positions.',
+  message: 'All three panels will glide back to their starting positions.',
   icon: 'Window',
   actions: [{ label: 'Cancel', kind: 'cancel' }, { label: 'Reset', kind: 'destructive' }],
 });
@@ -312,8 +312,11 @@ function iconContent(ui: Ui) {
 }
 
 const panels = [
-  makePanel('controls', 'Controls', rect(80, 90, 340, 302), panelContent),
-  makePanel('text', 'Notes and icons', rect(456, 120, 300, 302), textContent),
+  makePanel('controls', 'Controls', rect(80, 90, 340, 302), (ui, scroll) => ui.scroll(scroll, panelContent)),
+  makePanel('text', 'Notes and icons', rect(456, 120, 300, 302), (ui, scroll) => ui.scroll(scroll, textContent)),
+  makePanel('rows', 'Virtual rows', innerWidth >= 1080 ? rect(792, 150, 260, 302) : rect(80, 416, 260, 190), (ui, scroll) => {
+    ui.scrollRows(scroll, 28, 100_000, (row, i) => row.strong(`Row ${(i + 1).toLocaleString('en-US')} of 100,000`));
+  }),
 ];
 
 // A panel lies over the content and refracts everything it is dragged over. It is registered
@@ -332,7 +335,7 @@ function drawPanel(panel: Panel, dt: number) {
     ctx.adapter.prepare(panel.key, glass, false);
     ctx.paint.addGlass(glass);
     const panelUi = new Ui(ctx, box, panel.name, Surface.glass(0));
-    panelUi.scroll(panel.scroll, panel.content);
+    panel.content(panelUi, panel.scroll);
     panelUi.contextMenu(panel.menu, drag, menu => {
       if (menu.menuItem('Bring to front', { icon: 'Layers' })) ctx.raiseLayer(layer);
       if (menu.menuItem('Reset this panel', { icon: 'Window' })) {
