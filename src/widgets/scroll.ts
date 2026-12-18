@@ -48,6 +48,8 @@ const GLIDE = -Math.log(0.998) * 1000;
 // Past an end the glide dies at this rate and the stretch returns at RETURN.
 const OVER_GLIDE = 14;
 const RETURN = 9;
+const SETTLE = tuning(0.17, 1);
+const WHEEL_MOTION = tuning(0.24, 1);
 // Velocity from the finger's last stretch of movement, so the flick, not the whole drag, counts.
 const SAMPLE_WINDOW = 0.1;
 
@@ -75,6 +77,7 @@ export class ScrollArea {
   barGrab = 0;
 
   private readonly spring = new Spring(0);
+  private motion = SETTLE;
   // Where the content is headed, before the stretch at the ends is applied.
   private target = 0;
   private content = 0;
@@ -121,14 +124,18 @@ export class ScrollArea {
     if (delta === 0) return;
     // From where the content is now, so a wheel during a glide takes over from it smoothly.
     if (this.velocity !== 0) this.target = this.spring.value;
+    // On reversal, leftover speed can carry the spring past the new destination.
+    if (delta * this.spring.velocity < 0) this.spring.velocity = 0;
     this.velocity = 0;
     this.target += delta;
+    this.motion = WHEEL_MOTION;
     this.lastMove = now;
   }
 
   /** A finger went down at height `y`: the content stops and follows it. */
   press(y: number, now: number) {
     this.dragging = true;
+    this.motion = SETTLE;
     this.velocity = 0;
     this.grabOffset = this.unstretch(this.spring.value);
     this.target = this.grabOffset;
@@ -159,6 +166,7 @@ export class ScrollArea {
 
   /** Moves the content to `offset` at once, as dragging the scroll bar does. */
   jump(offset: number, now: number) {
+    this.motion = SETTLE;
     this.velocity = 0;
     this.target = Math.min(Math.max(offset, 0), this.max());
     this.spring.set(this.target);
@@ -170,6 +178,8 @@ export class ScrollArea {
     const end = this.target + this.view - margin;
     const shift = top < start ? top - start : bottom > end ? Math.min(bottom - end, top - start) : 0;
     if (shift === 0) return;
+    this.spring.velocity = 0;
+    this.motion = SETTLE;
     this.velocity = 0;
     this.target = Math.min(Math.max(this.target + shift, 0), this.max());
     this.lastMove = now;
@@ -181,6 +191,10 @@ export class ScrollArea {
     const limit = reduceMotion ? 0.5 : 46;
     let moving = false;
     if (!this.dragging) {
+      if (reduceMotion) {
+        this.velocity = 0;
+        this.target = Math.min(Math.max(this.target, 0), max);
+      }
       if (this.velocity !== 0) {
         this.target += this.velocity * dt;
         const outside = this.target < 0 || this.target > max;
@@ -197,8 +211,8 @@ export class ScrollArea {
       }
     }
     const goal = this.stretch(this.target, max, limit);
-    if (this.dragging || this.velocity !== 0) this.spring.set(goal);
-    else if (this.spring.stepWithin(goal, tuning(0.17, 1), dt, 0.01)) {
+    if (reduceMotion || this.dragging || this.velocity !== 0) this.spring.set(goal);
+    else if (this.spring.stepWithin(goal, this.motion, dt, 0.01)) {
       this.lastMove = now;
       moving = true;
     }
