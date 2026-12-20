@@ -206,3 +206,27 @@ test('layers draw in order, and a scroll area under a higher layer gets no wheel
   const order = ctx.paint.commands().map(c => c.index);
   assert.deepEqual(order, [1, 0], 'content first, the popup on top');
 });
+
+test('a press and release across controls in one frame cannot click either control', () => {
+  const ctx = new Context();
+  frame(ctx);
+  ctx.pointerDown(vec2(10, 10));
+  ctx.pointerUp(vec2(120, 10));
+  const { a, b } = frame(ctx);
+  assert.equal(a.released, true);
+  assert.equal(a.clicked || b.clicked || b.pressed, false);
+});
+
+test('clicks follow the release position even when hover moves before the next frame', () => {
+  for (const inside of [false, true]) {
+    const ctx = new Context();
+    frame(ctx);
+    ctx.pointerDown(vec2(10, 10));
+    ctx.pointerUp(vec2(inside ? 10 : 120, 10));
+    ctx.pointerMove(vec2(inside ? 120 : 10, 10));
+    const { a, b } = frame(ctx);
+    assert.equal(a.clicked, inside);
+    assert.equal(a.hovered, !inside);
+    assert.equal(b.clicked, false);
+  }
+});

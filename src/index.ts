@@ -36,6 +36,7 @@ export { Segmented, type MeasureLabel, type SegmentedFrame, type SegmentedOption
 export { Select, type SelectOptions } from './widgets/select.ts';
 export { Sheet, type SheetFrame, type SheetOptions, type SheetPlacement } from './widgets/sheet.ts';
 export { Stepper, type StepperOptions } from './widgets/stepper.ts';
+export { DragValue, type DragValueOptions } from './widgets/drag-value.ts';
 export { Slider, type SliderFrame, type SliderOptions } from './widgets/slider.ts';
 export { Switch, type SwitchFrame, type SwitchOptions } from './widgets/switch.ts';
 export { TabBar, type Tab, type TabBarFrame } from './widgets/tab-bar.ts';
