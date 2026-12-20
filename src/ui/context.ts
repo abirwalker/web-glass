@@ -493,12 +493,14 @@ export class Context {
   /**
    * Eases a value of the control `id` towards `target`, for state a control without its own
    * object keeps, such as the hover of a menu item. It starts at `target` the first time.
+   * Pass `null` to jump to the target and discard any previous motion.
    */
-  animate(id: string, target: number, tuning: Tuning): number {
+  animate(id: string, target: number, tuning: Tuning | null): number {
     let s = this.springs.get(id);
     if (!s) this.springs.set(id, (s = { spring: new Spring(target), frame: 0 }));
     s.frame = this.frameNo;
-    if (s.spring.step(target, tuning, this.dt)) this.repaint = true;
+    if (tuning === null) s.spring.set(target);
+    else if (s.spring.step(target, tuning, this.dt)) this.repaint = true;
     return s.spring.value;
   }
 
