@@ -44,7 +44,8 @@ export async function draw(scene: Scene, targetFrame: number) {
       });
     } else if (scene === 'indicators') {
       new Ui(ctx, rect(24, 40, 64, 64), 'empty').name('Empty').gauge(0, '');
-      new Ui(ctx, rect(116, 40, 64, 64), 'battery').name('Battery').gauge(0.65, '65%');
+      // System font rasterization varies between the local and hosted Windows images.
+      new Ui(ctx, rect(116, 40, 64, 64), 'battery').name('Battery').gauge(0.65, '');
       new Ui(ctx, rect(208, 40, 64, 64), 'full').name('Full').gauge(1, '');
       new Ui(ctx, rect(320, 60, 24, 24), 'activity').name('Loading files').spinner();
     } else {
