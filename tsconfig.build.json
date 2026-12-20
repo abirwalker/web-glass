@@ -7,6 +7,6 @@
     "rewriteRelativeImportExtensions": true,
     "types": []
   },
-  "include": ["src", "demo"],
+  "include": ["src", "demo", "visual/scene.ts"],
   "exclude": ["src/**/*.test.ts"]
 }

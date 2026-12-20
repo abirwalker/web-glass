@@ -24,9 +24,11 @@
     "prepack": "npm run build:lib",
     "demo": "npm run build && node scripts/serve.ts",
     "test": "node --test \"src/**/*.test.ts\"",
+    "test:visual": "npm run build && playwright test --config visual/playwright.config.ts",
     "coverage": "node --test --experimental-test-coverage --test-coverage-lines=95 --test-coverage-branches=88 --test-coverage-functions=90 \"src/**/*.test.ts\""
   },
   "devDependencies": {
+    "@playwright/test": "1.66.1",
     "@types/node": "^26.6.12",
     "typescript": "^7.0.2"
   }
