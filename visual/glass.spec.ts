@@ -28,6 +28,14 @@ test('thick, regular and clear glass', async ({ page }) => {
   await capture(page, 'materials', 0);
 });
 
+test('empty, partial and full gauges with indeterminate progress', async ({ page }) => {
+  await capture(page, 'indicators', 15);
+  await expect(page.getByRole('meter', { name: 'Battery' })).toHaveAttribute('aria-valuenow', '65');
+  const spinner = page.getByRole('progressbar', { name: 'Loading files' });
+  await expect(spinner).toHaveCount(1);
+  expect(await spinner.getAttribute('aria-valuenow')).toBeNull();
+});
+
 test('switch at rest, in motion and settled', async ({ page }) => {
   expect(await capture(page, 'switch', 0)).toBe(false);
   expect(await capture(page, 'switch', 4)).toBe(true);

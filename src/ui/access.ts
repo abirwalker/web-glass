@@ -9,7 +9,7 @@ import type { Rect } from '../geometry.ts';
 /** What a control is, by its ARIA role. `text` is a label, `img` a picture, `dialog`/`alertdialog` modals, `status` a live announcement. */
 export type Role =
   | 'button' | 'link' | 'checkbox' | 'radio' | 'switch' | 'spinbutton' | 'slider' | 'tab' | 'menuitem' | 'menuitemcheckbox'
-  | 'textbox' | 'progressbar' | 'text' | 'img' | 'dialog' | 'alertdialog' | 'status' | 'radiogroup' | 'tablist'
+  | 'textbox' | 'progressbar' | 'meter' | 'text' | 'img' | 'dialog' | 'alertdialog' | 'status' | 'radiogroup' | 'tablist'
   | 'combobox' | 'listbox' | 'option' | 'menu' | 'table' | 'row' | 'columnheader' | 'cell';
 
 export interface AccessInfo {

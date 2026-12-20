@@ -1,4 +1,4 @@
-import { Context, Corner, Glass, Material, Renderer, Switch, Theme, Ui, rect, vec2 } from '../src/index.ts';
+import { Context, Corner, Glass, Material, Renderer, Switch, Theme, Ui, listen, rect, vec2 } from '../src/index.ts';
 
 const canvas = document.querySelector('canvas')!;
 const { width, height } = canvas;
@@ -23,12 +23,17 @@ const ctx = new Context(new Theme());
 ctx.glyphs = renderer.text;
 const toggle = new Switch(false, { scale: 2 });
 
-export type Scene = 'materials' | 'switch';
+export type Scene = 'materials' | 'switch' | 'indicators';
 let frame = 0;
 
 export async function draw(scene: Scene, targetFrame: number) {
   if (!Number.isInteger(targetFrame) || targetFrame < frame) {
     throw new Error(`Expected an integer frame >= ${frame}, got ${targetFrame}`);
+  }
+  if (scene === 'indicators' && frame === 0) {
+    listen(canvas, ctx);
+    brush.fillStyle = '#eeeeee';
+    brush.fillRect(0, 0, width, height);
   }
   // Advance the springs at 60 Hz even when the software GPU takes longer to present.
   for (; frame <= targetFrame; frame++) {
@@ -37,6 +42,11 @@ export async function draw(scene: Scene, targetFrame: number) {
       [Material.THICK, Material.REGULAR, Material.CLEAR].forEach((material, i) => {
         ctx.paint.addGlass(Glass.of(rect(12 + i * 128, 20, 104, 104), Corner.radius(24), material));
       });
+    } else if (scene === 'indicators') {
+      new Ui(ctx, rect(24, 40, 64, 64), 'empty').name('Empty').gauge(0, '');
+      new Ui(ctx, rect(116, 40, 64, 64), 'battery').name('Battery').gauge(0.65, '65%');
+      new Ui(ctx, rect(208, 40, 64, 64), 'full').name('Full').gauge(1, '');
+      new Ui(ctx, rect(320, 60, 24, 24), 'activity').name('Loading files').spinner();
     } else {
       if (frame === 1) toggle.toggle();
       new Ui(ctx, rect(132, 45, 120, 54)).switch(toggle);

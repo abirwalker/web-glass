@@ -11,7 +11,7 @@ Work in progress. It builds as an npm package, but it isn't published yet.
 - Three glass materials, regular, clear and thick, and glass that refracts other glass
 - Shapes, text, icons and masks drawn on the GPU between the glass
 - Button, slider, switch, segmented control, tab bar, and a scroll area that glides and rubber-bands like iOS
-- Checkbox, radio buttons, button group, progress bar and link
+- Checkbox, radio buttons, button group, progress bar, gauge, spinner and link
 - A select dropdown, a stepper, and a color picker
 - A text field, and a text area that wraps its lines and grows. Both type through the browser, so the IME, copy and paste and undo work as usual
 - Pictures, drawn under the glass or inside it
@@ -44,7 +44,8 @@ npm run test:visual
 
 Playwright starts a local server on port 5197 (override with `VISUAL_TEST_PORT`).
 Chromium uses SwiftShader to render three glass materials and a switch at frames
-0, 4 and 60 of a 60 Hz animation. CI runs on Windows.
+0, 4 and 60 of a 60 Hz animation. A separate scene checks gauges and an
+indeterminate spinner. CI runs on Windows.
 
 Inspect failures in `test-results/visual/` or the `webgpu-diffs` CI artifact.
 For an intentional rendering change, run `npm run test:visual -- --update-snapshots=changed`

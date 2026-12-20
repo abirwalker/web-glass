@@ -237,7 +237,7 @@ class AccessMirror implements AccessHost {
       input.tabIndex = -1;
       input.addEventListener('input', () => ctx.accessAction(id, { kind: 'set', value: Number(input.value) }));
       el = input;
-    } else if (n.role === 'text' || n.role === 'progressbar' || n.role === 'img' || n.role === 'dialog' || n.role === 'alertdialog' || n.role === 'status' || n.role === 'radiogroup' || n.role === 'tablist' || n.role === 'listbox' || n.role === 'menu'
+    } else if (n.role === 'text' || n.role === 'progressbar' || n.role === 'meter' || n.role === 'img' || n.role === 'dialog' || n.role === 'alertdialog' || n.role === 'status' || n.role === 'radiogroup' || n.role === 'tablist' || n.role === 'listbox' || n.role === 'menu'
       || n.role === 'table' || n.role === 'row' || n.role === 'columnheader' || n.role === 'cell') {
       el = document.createElement('div');
     } else {
@@ -289,7 +289,7 @@ class AccessMirror implements AccessHost {
     if (el.textContent !== text) el.textContent = text;
     const named = n.role === 'textbox' || n.role === 'img' || dialog || group
       || (combobox && !!n.label && n.label !== n.valueText)
-      || (n.role === 'progressbar' && n.label);
+      || n.role === 'progressbar' || n.role === 'meter';
     setAttr(el, 'aria-label', named ? n.label || null : null);
     setAttr(el, 'aria-haspopup', combobox ? 'listbox' : null);
     setAttr(el, 'aria-modal', dialog && n.modal !== false ? 'true' : null);
@@ -300,10 +300,10 @@ class AccessMirror implements AccessHost {
     setAttr(el, 'aria-selected', n.role === 'tab' || n.role === 'option' ? String(!!n.checked) : null);
     setAttr(el, 'aria-expanded', n.expanded === undefined ? null : String(n.expanded));
     setAttr(el, 'aria-multiline', n.multiline ? 'true' : null);
-    if (n.role === 'progressbar') {
+    if (n.role === 'progressbar' || n.role === 'meter') {
       setAttr(el, 'aria-valuemin', '0');
       setAttr(el, 'aria-valuemax', '100');
-      setAttr(el, 'aria-valuenow', String(Math.round((n.value ?? 0) * 100)));
+      setAttr(el, 'aria-valuenow', n.value === undefined ? null : String(Math.round(n.value * 100)));
     }
   }
 }

@@ -29,6 +29,7 @@ import { lineOf, wrap, type TextArea } from '../widgets/text-area.ts';
 import { CHECK_BOX, CHECK_GAP, CHECK_ROW, type CheckFrame, type Checkbox, type RadioGroup } from '../widgets/checkbox.ts';
 import type { ContextMenu } from '../widgets/context-menu.ts';
 import { popupPresence, type Popup } from '../widgets/popup.ts';
+import { drawGauge, drawSpinner, type GaugeOptions, type SpinnerOptions } from '../widgets/progress.ts';
 import type { Sheet } from '../widgets/sheet.ts';
 import type { Toast } from '../widgets/toast.ts';
 import { BAR_INSET, BAR_REST, BAR_WIDTH, barEnds, type ScrollArea, type ScrollFrame } from '../widgets/scroll.ts';
@@ -509,6 +510,31 @@ export class Ui {
       p.fill(Rect.fromMinSize(vec2(rect.min.x, rect.center().y - h * 0.5), vec2(Math.max(w, h), h)), Corner.CAPSULE, options.tint ?? ctx.theme.accent);
     }
     return rect;
+  }
+
+  /** A clockwise meter from 0 to 1. Use `ui.name('Battery')` to name a numeric label. */
+  gauge(value: number, label: string, options: GaugeOptions = {}): Rect {
+    const size = Math.max(4, options.size ?? 64);
+    const bounds = this.allocate(vec2(size, size));
+    const id = this.nextId();
+    const target = Number.isNaN(value) ? 0 : Math.min(Math.max(value, 0), 1);
+    this.describe(id, bounds, { role: 'meter', label: label || 'Gauge', value: target, min: 0, max: 1 });
+    const shown = this.ctx.animate(`${id}/gauge`, target, this.ctx.theme.reduceMotion ? null : tuning(0.6, 0.85));
+    drawGauge(this.ctx.paint, this.surface, bounds, shown, label, options);
+    return bounds;
+  }
+
+  /** Indeterminate progress. Use `ui.name('Loading messages')` to describe the task. */
+  spinner(options: SpinnerOptions = {}): Rect {
+    const size = Math.max(1, options.size ?? 24);
+    const bounds = this.allocate(vec2(size, size));
+    this.describe(this.nextId(), bounds, { role: 'progressbar', label: 'Loading' });
+    const ctx = this.ctx;
+    if (bounds.intersect(this.clip).intersect(ctx.paint.clip).intersect(ctx.screen).isPositive()) {
+      drawSpinner(ctx.paint, this.surface, bounds, ctx.theme.reduceMotion ? 0 : ctx.now());
+      if (!ctx.theme.reduceMotion) ctx.requestRepaint();
+    }
+    return bounds;
   }
 
   /** Text in the accent color that is underlined under the pointer. Returns `true` when it was clicked. */
