@@ -149,6 +149,7 @@ class AccessMirror implements AccessHost {
   readonly root = document.createElement('div');
   private readonly elements = new Map<string, { el: HTMLElement; role: string }>();
   private focus: string | null = null;
+  private savedCursor: string | null = null;
   private focusNode: string | null = null;
   private readonly canvas: HTMLCanvasElement;
   private readonly ctx: Context;
@@ -166,6 +167,10 @@ class AccessMirror implements AccessHost {
   }
 
   update(nodes: readonly AccessNode[], focus: string | null, byKey: boolean) {
+    if (this.ctx.cursor) {
+      this.savedCursor ??= this.canvas.style.cursor;
+      this.canvas.style.cursor = this.ctx.cursor;
+    } else this.restoreCursor();
     const c = this.canvas.getBoundingClientRect();
     setStyle(this.root, { left: `${c.left}px`, top: `${c.top}px`, width: `${c.width}px`, height: `${c.height}px` });
     const seen = new Set<string>();
@@ -214,7 +219,14 @@ class AccessMirror implements AccessHost {
   }
 
   remove() {
+    this.restoreCursor();
     this.root.remove();
+  }
+
+  private restoreCursor() {
+    if (this.savedCursor === null) return;
+    this.canvas.style.cursor = this.savedCursor;
+    this.savedCursor = null;
   }
 
   // The element of `n`, made again when its role changes.

@@ -36,6 +36,7 @@ import { BAR_INSET, BAR_REST, BAR_WIDTH, barEnds, type ScrollArea, type ScrollFr
 import type { Segmented } from '../widgets/segmented.ts';
 import type { Select } from '../widgets/select.ts';
 import type { Stepper } from '../widgets/stepper.ts';
+import type { DragValue } from '../widgets/drag-value.ts';
 import { Slider } from '../widgets/slider.ts';
 import { Switch } from '../widgets/switch.ts';
 import { drawTabBar, type TabBar } from '../widgets/tab-bar.ts';
@@ -849,6 +850,45 @@ export class Ui {
       const r = Rect.fromMinSize(vec2(rect.min.x + w * i, rect.min.y), vec2(w, rect.height()));
       this.ctx.describe(`${id}#${i}`, r, { role, label, checked: i === selected() });
     });
+  }
+
+  /** Drag horizontally or use arrow keys. Returns true when the number changes. */
+  dragValue(field: DragValue): boolean {
+    const ctx = this.ctx;
+    ctx.claim(field, 'DragValue');
+    const id = this.nextId();
+    const p = ctx.paint;
+    const style = { size: ctx.theme.bodySize, weight: 500 } as const;
+    const before = field.value;
+    const label = p.glyphs?.layout(field.text, style);
+    const rect = this.allocate(vec2(Math.max(64, (label?.width ?? 0) + 26), 30));
+    const r = this.interact(id, rect, 'drag');
+    ctx.focusable(id, rect);
+    field.adjust(r.delta.x);
+    if (r.focused) {
+      while (ctx.takeKey('ArrowRight') || ctx.takeKey('ArrowUp')) field.adjust(1);
+      while (ctx.takeKey('ArrowLeft') || ctx.takeKey('ArrowDown')) field.adjust(-1);
+      if (ctx.takeKey('Home') && field.min !== -Number.MAX_VALUE) field.value = field.min;
+      if (ctx.takeKey('End') && field.max !== Number.MAX_VALUE) field.value = field.max;
+    }
+    const set = ctx.takeAccessValue(id);
+    if (set !== null) field.value = set;
+    const changed = before !== field.value;
+    const valueText = field.text;
+    this.describe(id, rect, { role: 'spinbutton', label: '', value: field.value, min: field.min, max: field.max, step: field.speed, valueText });
+
+    if (r.hovered || r.held) ctx.cursor = 'ew-resize';
+    if (r.pressed) field.press.down(ctx.pressOrigin());
+    field.press.move(r.pointer ?? rect.center(), r.hovered);
+    if (!r.held) field.press.up();
+    const gel = field.press.frame(rect, ctx.theme, ctx.dt, 0.6);
+    const corner = Corner.radius(9);
+    p.fill(gel.rect, corner, this.surface.fillColor().fade(1 + gel.hover * 0.6));
+    const text = changed ? p.glyphs?.layout(valueText, style) : label;
+    if (text) p.textCentered(gel.rect, text, this.surface.textColor(), Math.min(gel.scale, (gel.rect.width() - 8) / Math.max(1, text.width)));
+    this.focusRing(id, gel.rect, corner);
+    if (gel.moving || changed) ctx.requestRepaint();
+    return changed;
   }
 
   /** Adds `slider` across the available width and returns `true` when its value changed. */

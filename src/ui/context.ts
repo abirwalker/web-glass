@@ -133,6 +133,7 @@ export class Context {
   readonly paint = new PaintList();
   /** Adapts glass to what is behind it. Feed it the renderer's measurements before {@link Context.begin}. */
   readonly adapter = new Adapter();
+  cursor: 'ew-resize' | null = null;
   /** Where text fields type. Set by {@link listen}; without one, they show their text but take none. */
   textHost: TextHost | null = null;
   /** Where screen readers read the controls. Set by {@link listen}; without one, controls describe nothing. */
@@ -171,6 +172,7 @@ export class Context {
   private hits: Hit[] = [];
   private prevHits: Hit[] = [];
   private hovered: string | null = null;
+  private releasedOver: string | null = null;
   private scrollTarget: string | null = null;
   private revealing = false;
   private revealRect: Rect | null = null;
@@ -284,7 +286,7 @@ export class Context {
     this.frameNo++;
     this.repaint = false;
     if (this.repaintAt <= time) this.repaintAt = Infinity;
-    this.applyInput();
+    const release = this.applyInput();
     const t = this.theme;
     this.paint.begin({ ppp, glassTint: t.glassTint, reduceTransparency: t.reduceTransparency, increaseContrast: t.increaseContrast });
     this.adapter.begin(t, this.dt);
@@ -296,24 +298,18 @@ export class Context {
     [this.focusRects, this.prevFocusRects] = [this.prevFocusRects, this.focusRects];
     this.focusRects.clear();
     this.contextTrigger = null;
+    this.cursor = null;
     this.hovered = null;
+    this.releasedOver = null;
     this.scrollTarget = null;
     const p = this.pointerAt;
     if (p) {
-      // The topmost control under the pointer, and the topmost scroll area: of the highest layer,
-      // then registered last, which is drawn on top and is the innermost.
-      let top = -1;
-      let area = -1;
-      const hits = this.prevHits;
-      for (let i = 0; i < hits.length; i++) {
-        const h = hits[i]!;
-        if (!(this.touch && h.finger ? h.finger : h.rect).contains(p)) continue;
-        if (h.scroll) {
-          if (area < 0 || this.compareLayers(h.layer, hits[area]!.layer) >= 0) area = i;
-        } else if (top < 0 || this.compareLayers(h.layer, hits[top]!.layer) >= 0) top = i;
-      }
-      const control = hits[top];
-      const scroll = hits[area];
+      const hover = this.hitAt(p);
+      this.hovered = hover.control?.id ?? null;
+      if (release) this.releasedOver = release === p ? this.hovered : this.hitAt(release).control?.id ?? null;
+      // Down and release can arrive in one frame. Capture at the press, but test clicks at release.
+      const { control, scroll, area, top } = this.pressedNow && (p.x !== this.origin.x || p.y !== this.origin.y)
+        ? this.hitAt(this.origin) : hover;
       // A scroll area under another layer does not scroll.
       if (scroll && (!control || this.compareLayers(scroll.layer, control.layer) >= 0)) this.scrollTarget = scroll.id;
       // A finger drags the scroll area unless it landed on a control drawn over it. The control
@@ -321,10 +317,7 @@ export class Context {
       const layerCmp = scroll && control ? this.compareLayers(scroll.layer, control.layer) : 0;
       const fingerScroll = !!scroll && this.pressedNow && this.touch && (!control || layerCmp > 0 || (layerCmp === 0 && area > top));
       if (fingerScroll) this.active = scroll!.id;
-      if (control) {
-        this.hovered = control.id;
-        if (this.pressedNow && control.sense !== 'hover' && !fingerScroll) this.active = control.id;
-      }
+      if (control && this.pressedNow && control.sense !== 'hover' && !fingerScroll) this.active = control.id;
       // A press raises the layer it lands on above the others of its order.
       const pressed = fingerScroll ? scroll : control ?? scroll;
       if (this.pressedNow && pressed) this.layers[pressed.layer]!.z = ++this.zTop;
@@ -683,7 +676,7 @@ export class Context {
     const focused = this.focus === id;
     const keyClick = focused && this.focusByKey && (sense === 'click' || sense === 'press') && (this.takeKey('Enter') || this.takeKey('Space'));
     const accessClick = (sense === 'click' || sense === 'press') && this.takeAccessClick(id);
-    const pointerClick = sense === 'press' ? held && this.pressedNow : sense !== 'hover' && held && this.releasedNow && hovered;
+    const pointerClick = sense === 'press' ? held && this.pressedNow : sense !== 'hover' && held && this.releasedOver === id;
     const clicked = pointerClick || keyClick || accessClick;
     if (clicked) this.clickedId = id;
     // The app reacts to a click after this frame has drawn what it showed before, so the next
@@ -829,6 +822,22 @@ export class Context {
     }
   }
 
+  private hitAt(p: Vec2) {
+    // The topmost control under the pointer, and the topmost scroll area: of the highest layer,
+    // then registered last, which is drawn on top and is the innermost.
+    let top = -1;
+    let area = -1;
+    const hits = this.prevHits;
+    for (let i = 0; i < hits.length; i++) {
+      const h = hits[i]!;
+      if (!(this.touch && h.finger ? h.finger : h.rect).contains(p)) continue;
+      if (h.scroll) {
+        if (area < 0 || this.compareLayers(h.layer, hits[area]!.layer) >= 0) area = i;
+      } else if (top < 0 || this.compareLayers(h.layer, hits[top]!.layer) >= 0) top = i;
+    }
+    return { control: hits[top], scroll: hits[area], top, area };
+  }
+
   // Negative when layer `a` is below layer `b`.
   private compareLayers(a: number, b: number): number {
     const la = this.layers[a]!;
@@ -910,7 +919,8 @@ export class Context {
     this.keys = [];
     this.actions.clear();
     this.wheelDelta = Vec2.ZERO;
-    const before = this.pointerAt;
+    let before = this.pointerAt;
+    let release: Vec2 | null = null;
     for (const e of this.queued) {
       switch (e.kind) {
         case 'move':
@@ -921,6 +931,8 @@ export class Context {
           this.presses = again ? this.presses + 1 : 1;
           this.lastPress = this.time ?? 0;
           this.pointerAt = e.p;
+          before = e.p;
+          release = null;
           this.origin = e.p;
           this.touch = e.touch;
           this.down = true;
@@ -933,7 +945,10 @@ export class Context {
           break;
         case 'up':
           this.pointerAt = e.p;
-          if (this.down) this.releasedNow = true;
+          if (this.down) {
+            release = e.p;
+            this.releasedNow = true;
+          }
           this.down = false;
           break;
         case 'secondary':
@@ -973,7 +988,10 @@ export class Context {
       }
     }
     this.queued = [];
-    this.delta = before && this.pointerAt ? this.pointerAt.sub(before) : Vec2.ZERO;
+    // Hover can keep moving after release while a frame is pending.
+    const end = release ?? this.pointerAt;
+    this.delta = before && end ? end.sub(before) : Vec2.ZERO;
+    return release;
   }
 }
 
