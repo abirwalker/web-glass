@@ -3,7 +3,7 @@
 // tooltips, a tab bar whose selection flows like a drop, a clear circle and two drops that fuse.
 // The Photo backdrop is a picture the library draws itself, under the glass.
 import {
-  Alert, Button, ButtonGroup, Checkbox, Collapsing, Color, ColorPicker, Context, ContextMenu, Corner, FloatingWindow, Glass, glassShape, ICONS, listen, Material, NavList, newKey, Picture, Popup, RadioGroup, Rect, rect,
+  Alert, Button, ButtonGroup, Checkbox, Collapsing, Color, ColorPicker, Context, ContextMenu, Corner, DragValue, FloatingWindow, Glass, glassShape, ICONS, listen, Material, NavList, newKey, Picture, Popup, RadioGroup, Rect, rect,
   Renderer, runFrames, ScrollArea, Segmented, Select, Sheet, Slider, SpringRect, Stepper, Surface, Switch, TabBar, TextArea, TextField, Theme, Toast, Tuning, Ui, Vec2, vec2,
   type Icon,
 } from '../src/index.ts';
@@ -78,14 +78,17 @@ const panelKind = new Segmented(['Thick', 'Regular', 'Clear'], 0, measureLabel);
 const PANEL_GLASS = PANELS.map((m, i) => [panelKind.labels[i]!, `${Math.round(m.blur)} pt`, `${m.saturation.toFixed(2)}×`]);
 const PANEL_CORNERS = [12, 20, 28, 36] as const;
 const panelCorners = new Select(['Sharp', 'Soft', 'Round', 'Extra round'], 2);
-const CYCLE = 8;
-const cycle = new Checkbox(`Change backdrop every ${CYCLE} seconds`);
-let cycled = 0;
+const cycle = new Checkbox('Cycle backdrops');
+const interval = new DragValue(8, { min: 2, max: 60, speed: 0.1, decimals: 1, suffix: ' s' });
+let nextBackdrop = 0;
 const tabPlace = new RadioGroup(['Top', 'Bottom']);
 const stepScene = new ButtonGroup([{ icon: 'ChevronLeft', label: 'Previous backdrop' }, { icon: 'ChevronRight', label: 'Next backdrop' }]);
 // Shortcuts of the demo itself. Tab, Enter, Space and the arrows belong to the controls.
 addEventListener('keydown', event => {
-  if (event.key >= '1' && event.key <= String(SCENES)) scenes.value = Number(event.key);
+  if (event.key >= '1' && event.key <= String(SCENES)) {
+    scenes.value = Number(event.key);
+    nextBackdrop = 0;
+  }
   if (event.key.toLowerCase() === 'm') animate.toggle();
   loop.wake();
 });
@@ -231,6 +234,19 @@ const iconSearch = new TextField('', { icon: 'Search', placeholder: `Search ${ic
 
 const moreOptions = new Collapsing('More options');
 
+function cycleDetails(ui: Ui) {
+  ui.spacing = 2;
+  ui.settingsRow('Interval', control => {
+    if (control.dragValue(interval)) nextBackdrop = ctx.now() + interval.value;
+    control.tooltip('Drag or use arrow keys to adjust seconds');
+  });
+  ui.horizontal(status => {
+    status.spacing = 6;
+    if (animate.on) status.name('Backdrop animation').spinner({ size: 18 });
+    status.label(animate.on ? 'Backdrop moving' : 'Motion paused');
+  });
+}
+
 function panelContent(ui: Ui) {
   heading(ui, 'Glass tint', `${Math.round(tint.value * 100)}%`);
   ui.name('Glass tint').slider(tint);
@@ -256,8 +272,13 @@ function panelContent(ui: Ui) {
       for (const panel of panels) panel.scroll.corner = r;
     }
     more.space(8);
-    more.checkbox(cycle);
-    more.name('Time to the next backdrop').progress(cycle.on ? cycled / CYCLE : 0);
+    if (more.checkbox(cycle)) nextBackdrop = ctx.now() + interval.value;
+    more.horizontal(row => {
+      const left = cycle.on ? Math.max(0, nextBackdrop - ctx.now()) : 0;
+      const label = cycle.on ? `${Math.ceil(left)} s` : 'Off';
+      row.name('Time remaining until next backdrop').gauge(left / interval.value, label, { tint: theme.accent });
+      row.vertical(row.availableWidth() - row.spacing, cycleDetails);
+    });
     more.space(8);
     more.strong('Tab bar');
     more.name('Tab bar').radios(tabPlace);
@@ -376,6 +397,14 @@ function frame(now: number) {
   if (animate.on || cycle.on) ctx.requestRepaint();
   const dt = ctx.dt;
   if (animate.on) clock += dt;
+  // Use the frame timestamp for the countdown: animation dt is capped on slow frames.
+  if (cycle.on) {
+    if (!nextBackdrop) nextBackdrop = ctx.now() + interval.value;
+    if (ctx.now() >= nextBackdrop) {
+      scenes.value = scenes.value % SCENES + 1;
+      nextBackdrop = ctx.now() + interval.value;
+    }
+  }
   const sceneBefore = scenes.value;
   drawBackdrop(clock);
   const paint = ctx.paint;
@@ -398,6 +427,8 @@ function frame(now: number) {
       SCENE_LIST.forEach(({ icon, label }, i) => {
         if (menu.menuItem(label, { icon, shortcut: String(i + 1), checked: scenes.value === i + 1 })) {
           scenes.value = i + 1;
+          // Reselecting the current backdrop also starts a full interval.
+          nextBackdrop = ctx.now() + interval.value;
           scenePopup.open = false;
         }
       });
@@ -457,11 +488,7 @@ function frame(now: number) {
   }
   ctx.end();
   // A backdrop picked by hand starts the wait again.
-  cycled = cycle.on && scenes.value === sceneBefore ? cycled + dt : 0;
-  if (cycled >= CYCLE) {
-    scenes.value = scenes.value % SCENES + 1;
-    cycled = 0;
-  }
+  if (scenes.value !== sceneBefore) nextBackdrop = ctx.now() + interval.value;
 
   renderer.render(backdrop, paint, { ppp });
   const passes = renderer.passes();
