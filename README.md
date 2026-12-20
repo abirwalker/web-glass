@@ -33,6 +33,23 @@ npm run demo
 
 Then open http://127.0.0.1:5180/.
 
+## WebGPU screenshot tests
+
+After installing dependencies, install Chromium's headless shell and run the tests:
+
+```sh
+npx playwright install chromium --only-shell
+npm run test:visual
+```
+
+Playwright starts a local server on port 5197 (override with `VISUAL_TEST_PORT`).
+Chromium uses SwiftShader to render three glass materials and a switch at frames
+0, 4 and 60 of a 60 Hz animation. CI runs on Windows.
+
+Inspect failures in `test-results/visual/` or the `webgpu-diffs` CI artifact.
+For an intentional rendering change, run `npm run test:visual -- --update-snapshots=changed`
+and review the PNG changes in `visual/baselines/` before committing.
+
 ## Credits
 
 web-glass is based on [rust-glass](https://github.com/MasterKPG/rust-glass) by **Mohammad Amara**.
