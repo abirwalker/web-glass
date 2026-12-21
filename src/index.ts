@@ -27,6 +27,7 @@ export { Ui, type Align, type MenuItemOptions, type SettingsRowOptions } from '.
 export { Alert, type AlertAction, type AlertActionKind, type AlertFrame, type AlertOptions } from './widgets/alert.ts';
 export { Button, type ButtonFrame, type ButtonKind, type ButtonOptions, type ButtonSize } from './widgets/button.ts';
 export { ButtonGroup, type ButtonGroupItem } from './widgets/button-group.ts';
+export { SplitButton, type SplitButtonItem } from './widgets/split-button.ts';
 export { Checkbox, RadioGroup, type CheckFrame } from './widgets/checkbox.ts';
 export { ContextMenu, type ContextMenuOptions } from './widgets/context-menu.ts';
 export { Popup, type PopupFrame } from './widgets/popup.ts';
