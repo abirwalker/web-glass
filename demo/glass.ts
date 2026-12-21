@@ -7,6 +7,7 @@ import {
   Renderer, runFrames, ScrollArea, Segmented, Select, Sheet, Slider, SplitButton, SpringRect, Stepper, Switch, TabBar, TextArea, TextField, Theme, Toast, Tuning, Ui, Vec2, vec2,
   type Icon,
 } from '../src/index.ts';
+import type { ScrollOptions } from '../src/index.ts';
 
 const canvas = document.querySelector<HTMLCanvasElement>('#glass')!;
 const backdrop = document.createElement('canvas');
@@ -75,7 +76,10 @@ const SCENE_LIST: readonly { icon: Icon; label: string }[] = [
 const sceneTabs = new TabBar(SCENE_LIST);
 const panelKind = new Segmented(['Thick', 'Regular', 'Clear'], 0, measureLabel);
 // Read from the materials themselves, so the table stays true when they are tuned.
-const PANEL_GLASS = PANELS.map((m, i) => [panelKind.labels[i]!, `${Math.round(m.blur)} pt`, `${m.saturation.toFixed(2)}×`]);
+const PANEL_GLASS = PANELS.map((m, i) => [
+  panelKind.labels[i]!, `${Math.round(m.blur)} pt`, `${m.saturation.toFixed(2)}×`, `${m.refraction} pt`, `${m.depth} pt`,
+]);
+const glassTable = new ScrollArea({ axis: 'horizontal', contentWidth: 480, height: 144, fade: 12 });
 const PANEL_CORNERS = [12, 20, 28, 36] as const;
 const panelCorners = new Select(['Sharp', 'Soft', 'Round', 'Extra round'], 2);
 const cycle = new Checkbox('Cycle backdrops');
@@ -178,8 +182,8 @@ interface Panel {
   readonly menu: ContextMenu;
   readonly content: (ui: Ui, scroll: ScrollArea) => void;
 }
-function makePanel(name: string, title: string, home: Rect, content: (ui: Ui, scroll: ScrollArea) => void): Panel {
-  const scroll = new ScrollArea({ fade: 18, padding: { x: 24, y: 20 }, corner: PANEL_CORNER });
+function makePanel(name: string, title: string, home: Rect, content: (ui: Ui, scroll: ScrollArea) => void, scrollOptions: ScrollOptions = {}): Panel {
+  const scroll = new ScrollArea({ fade: 18, padding: { x: 24, y: 20 }, corner: PANEL_CORNER, ...scrollOptions });
   const menu = new ContextMenu({ width: 220, label: `${title} panel actions` });
   const glass = new GlassPanel(home, { padding: 0, order: 'window' });
   return { name, glass, home, spring: new SpringRect(home), target: home, grab: Vec2.ZERO, scroll, menu, content };
@@ -288,27 +292,30 @@ function panelContent(ui: Ui) {
     more.strong('Tab bar');
     more.name('Tab bar').radios(tabPlace);
     more.space(8);
-    more.name('Panel glass').table(['Glass', 'Blur', 'Saturation'], PANEL_GLASS);
+    heading(more, 'Panel glass', 'Shift + wheel');
+    more.scroll(glassTable, table => {
+      table.name('Panel glass').table(['Glass', 'Blur', 'Saturation', 'Refraction', 'Depth'], PANEL_GLASS);
+    });
   });
   ui.space(8);
   if (ui.link('Abir Walker on GitHub')) open('https://github.com/abirwalker', '_blank', 'noopener');
   if (ui.link('rust-glass on GitHub')) open('https://github.com/MasterKPG/rust-glass', '_blank', 'noopener');
 }
 
-const library = new NavList([
-  { icon: 'Pencil', label: 'Notes' },
-  { icon: 'Grid', label: 'Icons' },
-  { icon: 'Photo', label: 'Photo' },
-]);
+const notesView = { icon: 'Pencil', label: 'Notes' } as const;
+const iconsView = { icon: 'Grid', label: 'Icons' } as const;
+const library = new NavList([notesView, iconsView, { icon: 'Photo', label: 'Photo' }]);
+library.reorderable = true;
 
 function textContent(ui: Ui) {
   ui.name('Library').navList(library);
   ui.space(8);
-  if (library.selected === 0) {
+  const view = library.items[library.selected];
+  if (view === notesView) {
     ui.name('Note height').stepper(noteLines);
     note.maxLines = noteLines.value;
     ui.textArea(note);
-  } else if (library.selected === 1) {
+  } else if (view === iconsView) {
     iconContent(ui);
   } else {
     photoContent(ui);
@@ -351,8 +358,15 @@ function rowsHome() {
 }
 
 const rowsPanel = makePanel('rows', 'Virtual rows', rowsHome(), (ui, scroll) => {
-  ui.scrollRows(scroll, 28, 100_000, (row, i) => row.strong(`Row ${(i + 1).toLocaleString('en-US')} of 100,000`));
-});
+  const rowHeight = 28;
+  ui.scrollRows(scroll, rowHeight, 100_000, (row, i) => {
+    row.strong(`Row ${(i + 1).toLocaleString('en-US')} of 100,000`);
+    // A fixed second column avoids caching a horizontal layout for every row visited.
+    const column = new Rect(row.maxRect.min.add(vec2(186, 0)), row.maxRect.max);
+    const offset = new Ui(ctx, column, `${row.id}/offset`, row.surface);
+    offset.secondary(`Offset ${(i * (rowHeight + row.spacing)).toLocaleString('en-US')} pt`);
+  });
+}, { axis: 'both', contentWidth: 338 });
 
 const panels = [
   makePanel('controls', 'Controls', rect(80, 90, 340, 302), (ui, scroll) => ui.scroll(scroll, panelContent)),
@@ -379,6 +393,8 @@ function drawPanel(ui: Ui, panel: Panel, dt: number) {
       if (menu.menuItem('Reset this panel', { icon: 'Window' })) {
         panel.target = panel.home;
         panel.scroll.jump(0, ctx.now());
+        if (panel === rowsPanel) panel.scroll.x.jump(0, ctx.now());
+        if (panel.name === 'controls') glassTable.x.jump(0, ctx.now());
       }
       if (menu.menuItem(animate.on ? 'Pause backdrop' : 'Play backdrop', { icon: animate.on ? 'Pause' : 'Play', shortcut: 'M' })) {
         animate.toggle();
@@ -465,7 +481,11 @@ function frame(now: number) {
   if (stacked) showAccents(new Ui(ctx, rect((width - 244) / 2, presetsY - 26, 244, 52), 'accents'));
   ui.window(shortcuts, win => {
     win.secondary('1 to 6: choose a backdrop');
+    win.secondary('Drag a grip to reorder the library.');
+    win.secondary('On a grip: Shift + ↑ or ↓ to move.');
+    win.secondary('Esc: cancel a drag');
     win.secondary('M: pause or play the backdrop');
+    win.secondary('Shift + wheel: scroll sideways');
     win.secondary('Double click this bar to fold the window.');
   });
 

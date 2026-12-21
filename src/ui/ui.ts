@@ -18,6 +18,7 @@ import type { Icon } from '../icon.ts';
 import type { ImageFit, Picture } from '../picture.ts';
 import type { ColorPicker } from '../widgets/color-picker.ts';
 import { applyPress } from '../widgets/press.ts';
+import type { DragGroup, DragItem, ReorderMove } from '../widgets/drag-drop.ts';
 import type { NavList } from '../widgets/list.ts';
 import type { Panel } from '../widgets/panel.ts';
 import type { Collapsing } from '../widgets/collapsing.ts';
@@ -43,7 +44,7 @@ import { Slider } from '../widgets/slider.ts';
 import { Switch } from '../widgets/switch.ts';
 import { drawTabBar, type TabBar } from '../widgets/tab-bar.ts';
 import type { AccessInfo } from './access.ts';
-import type { Context, Response, Sense, TextKind } from './context.ts';
+import type { Context, Response, ScrollInput, Sense, TextKind } from './context.ts';
 
 export interface SettingsRowOptions {
   icon?: Icon;
@@ -912,7 +913,7 @@ export class Ui {
     const fraction = slider.step === null && slider.min === 0 && slider.max === 1;
     const valueText = slider.text?.(slider.value) ?? (fraction ? `${Math.round(slider.value * 100)}%` : undefined);
     this.describe(id, rect, { role: 'slider', label: '', value: slider.value, min: slider.min, max: slider.max, step: slider.step ?? undefined, valueText });
-    if (r.pressed && r.pointer) slider.press(r.pointer.x);
+    if (r.pressed) slider.press(this.ctx.pressOrigin().x);
     if (r.held && r.pointer) slider.drag(r.pointer.x);
     if (r.released) slider.release();
     if (r.focused) {
@@ -984,7 +985,50 @@ export class Ui {
     return before !== value;
   }
 
-  /** Selects on press. The whole list takes one place in the Tab order. */
+  /** Registers a drag handle over an existing rectangle. Space or Enter picks it up by keyboard. */
+  dragSource<T>(group: DragGroup<T>, rect: Rect, item: DragItem<T>, handle = rect): boolean {
+    return this.ctx.dragDrop.source(this, group, this.nextId(), rect, item, handle);
+  }
+
+  /** Returns the item once, on release or keyboard activation of this destination. */
+  dropZone<T>(group: DragGroup<T>, rect: Rect, label: string): DragItem<T> | null {
+    return this.ctx.dragDrop.zone(this, group, this.nextId(), rect, label);
+  }
+
+  /** Adds trailing grips to rows with unique values. Apply the returned move after drawing the list. */
+  reorder<T>(group: DragGroup<T>, rows: readonly (DragItem<T> & { rect: Rect })[]): ReorderMove | null {
+    const ctx = this.ctx;
+    const grips: string[] = [];
+    let move: ReorderMove | null = null;
+    for (const [to, row] of rows.entries()) {
+      const { rect } = row;
+      const handle = new Rect(vec2(Math.max(rect.min.x, rect.max.x - 40), rect.min.y), rect.max);
+      const picked = this.dragSource(group, rect, row, handle);
+      const grip = this.lastResponse()!;
+      grips.push(grip.id);
+      if (grip.focused && !picked) {
+        const up = ctx.takeKeyPress('ArrowUp');
+        const down = ctx.takeKeyPress('ArrowDown');
+        if (up?.shift && to > 0) move = { from: to, to: to - 1 };
+        if (down?.shift && to + 1 < rows.length) move = { from: to, to: to + 1 };
+      }
+      const ink = picked || grip.hovered ? ctx.theme.accent : this.surface.secondaryColor();
+      const center = handle.center();
+      for (const dy of [-4, 0, 4]) ctx.paint.line(center.add(vec2(-7, dy)), center.add(vec2(7, dy)), 1.6, ink);
+      const dropped = this.dropZone(group, rect, row.label);
+      if (dropped) {
+        const from = rows.findIndex(item => Object.is(item.value, dropped.value));
+        if (from >= 0 && from !== to) move = { from, to };
+      }
+    }
+    if (move) {
+      if (ctx.isFocusByKey()) ctx.setFocus(grips[move.to]!, true);
+      ctx.requestRepaint();
+    }
+    return move;
+  }
+
+  /** Selects on press. With `reorderable` set, Tab also reaches each row's grip. */
   navList(list: NavList): boolean {
     const ctx = this.ctx;
     ctx.claim(list, 'NavList');
@@ -1019,10 +1063,22 @@ export class Ui {
       p.icon(vec2(rect.min.x + 22, cy), 18, icon, ink.lerp(accent, on));
       if (p.glyphs) {
         const text = p.glyphs.layout(label, { size: ctx.theme.bodySize, weight: active ? 600 : 500 });
+        const clip = p.clip;
+        if (list.reorderable) p.clip = clip.intersect(new Rect(rect.min, rect.max.sub(vec2(40, 0))));
         p.text(vec2(rect.min.x + 42, cy - text.height / 2), text, ink);
+        p.clip = clip;
       }
     });
     this.focusRing(id, selected, Corner.CAPSULE);
+    if (list.reorderable) {
+      const handles = new Ui(ctx, box, `${id}/moves`, this.surface);
+      handles.clip = this.clip;
+      const move = handles.reorder(list.moves, rows.map(({ rect }, i) => {
+        const item = list.items[i]!;
+        return { ...item, value: item, rect };
+      }));
+      if (move) list.move(move);
+    }
     if (f.moving || before !== list.selected) ctx.requestRepaint();
     return before !== list.selected;
   }
@@ -1497,39 +1553,28 @@ export class Ui {
     const p = ctx.paint;
     const id = this.nextId();
     const view = this.allocate(vec2(this.availableWidth(), area.height ?? this.availableHeight()));
-    const input = ctx.scrollArea(id, view, this.clip);
+    const input = ctx.scrollArea(id, view, this.clip, area.axis);
     const now = ctx.now();
-    area.wheel(input.wheel.y, now);
-    if (input.pressed && input.pointer) area.press(input.pointer.y, now);
-    if (input.held && input.pointer) area.drag(input.pointer.y, now);
-    if (input.released) area.release(now);
-
-    // The bar from where it was last frame, so dragging it lands on what was drawn.
-    const bar = this.scrollBar(area, view);
-    // A mouse takes the whole track; a finger only the thumb, so a swipe near the edge scrolls the content.
-    const grab = bar && bar.travel > 0 && ctx.interact(`${id}/bar`, bar.hit, 'drag', this.clip, undefined, bar.thumb);
-    if (grab && bar && grab.pointer && (grab.held || grab.released)) {
-      if (grab.pressed) {
-        const y = ctx.pressOrigin().y - bar.top;
-        area.barGrab = y >= 0 && y <= bar.length ? y : bar.length / 2;
-      }
-      area.jump(((grab.pointer.y - area.barGrab - bar.trackTop) / bar.travel) * area.max(), now);
-    }
-    const f0 = area.frame(ctx.dt, now, ctx.theme.reduceMotion, !!grab && (grab.hovered || grab.held));
-
+    const x = area.axis === 'vertical' ? null : this.scrollFrame(area, view, input, id, 'x');
+    const y = area.axis === 'horizontal' ? null : this.scrollFrame(area, view, input, id, 'y');
     const ppp = ctx.pixelsPerPoint;
-    const shown = Math.round(f0.offset * ppp) / ppp;
+    const left = view.min.x - Math.round((x?.offset ?? 0) * ppp) / ppp;
+    const top = view.min.y - Math.round((y?.offset ?? 0) * ppp) / ppp;
     const oldClip = p.clip;
     const oldMask = p.mask;
     // Room on the sides for shadows and for glass that swells under a press.
-    const sides = new Rect(vec2(view.min.x - 30, view.min.y), vec2(view.max.x + 30, view.max.y));
+    const sides = x ? view : new Rect(vec2(view.min.x - 30, view.min.y), vec2(view.max.x + 30, view.max.y));
     p.clip = oldClip.intersect(sides);
-    if (area.fade > 0 && f0.max > 0.5) {
+    if (area.fade > 0 && ((x && x.max > 0.5) || (y && y.max > 0.5))) {
       const edge = (o: number) => Math.min(Math.max(o / 24, 0), 1) * area.fade;
-      p.mask = p.addMask(sides, Corner.radius(0), false, { top: edge(f0.offset), bottom: edge(f0.max - f0.offset) });
+      p.mask = p.addMask(sides, Corner.radius(0), false, {
+        left: x ? edge(x.offset) : 0, right: x ? edge(x.max - x.offset) : 0,
+        top: y ? edge(y.offset) : 0, bottom: y ? edge(y.max - y.offset) : 0,
+      });
     }
     const pad = area.padding;
-    const body = new Rect(vec2(view.min.x + pad.x, view.min.y - shown + pad.y), vec2(view.max.x - pad.x, view.min.y - shown + 1e5));
+    const width = Math.max(view.width() - 2 * pad.x, x ? area.contentWidth : 0);
+    const body = new Rect(vec2(left + pad.x, top + pad.y), vec2(left + pad.x + width, y ? top + 1e5 : view.max.y - pad.y));
     const ui = new Ui(ctx, body, id, this.surface);
     ui.spacing = this.spacing;
     ui.clip = this.clip.intersect(view);
@@ -1538,16 +1583,17 @@ export class Ui {
     p.clip = oldClip;
     p.mask = oldMask;
 
-    const reveal = ctx.takeReveal(mark);
-    const top = view.min.y - shown;
+    if (x && area.x.measure(view.width(), Math.max(body.max.x, ui.used().max.x) - left + pad.x)) ctx.requestRepaint();
+    if (y && area.measure(view.height(), ui.used().max.y - top + pad.y)) ctx.requestRepaint();
+    const reveal = ctx.takeReveal(mark, view);
     if (reveal) {
-      area.reveal(reveal.min.y - top, reveal.max.y - top, 12, now);
+      if (x) area.x.reveal(reveal.min.x - left, reveal.max.x - left, 12, now);
+      if (y) area.reveal(reveal.min.y - top, reveal.max.y - top, 12, now);
       // The scroll frame already ran before layout found the focused control.
       ctx.requestRepaint();
     }
-    if (area.measure(view.height(), ui.used().max.y - top + pad.y)) ctx.requestRepaint();
-
-    this.drawScrollBar(area, view, f0);
+    if (x) this.drawScrollBar(area, view, x, 'x');
+    if (y) this.drawScrollBar(area, view, y);
     return out;
   }
 
@@ -1597,13 +1643,35 @@ export class Ui {
     });
   }
 
-  // Draws the scroll bar of `area` over `view` as `f` has it, and asks for the frames it needs.
-  private drawScrollBar(area: ScrollArea, view: Rect, f: ScrollFrame) {
+  private scrollFrame(area: ScrollArea, view: Rect, input: ScrollInput, id: string, axis: 'x' | 'y') {
     const ctx = this.ctx;
-    const drawn = this.scrollBar(area, view, f.offset);
+    const now = ctx.now();
+    const state = axis === 'x' ? area.x : area;
+    state.wheel(input.wheel[axis], now);
+    if (input.pressed) state.press(ctx.pressOrigin()[axis], now);
+    if ((input.held || input.released) && input.pointer) state.drag(input.pointer[axis], now);
+    if (input.released) state.release(now);
+    else if (!input.held && state.isDragging()) state.cancel();
+
+    // A mouse takes the whole track; a finger only the thumb.
+    const bar = this.scrollBar(area, view, state.offset, axis);
+    const grab = bar && bar.travel > 0 && ctx.interact(`${id}/bar/${axis}`, bar.hit, 'drag', this.clip, undefined, bar.thumb);
+    if (grab && bar && grab.pointer && (grab.held || grab.released)) {
+      if (grab.pressed) {
+        const at = ctx.pressOrigin()[axis] - bar.top;
+        state.barGrab = at >= 0 && at <= bar.length ? at : bar.length / 2;
+      }
+      state.jump(((grab.pointer[axis] - state.barGrab - bar.trackTop) / bar.travel) * state.max(), now);
+    }
+    return state.frame(ctx.dt, now, ctx.theme.reduceMotion, !!grab && (grab.hovered || grab.held));
+  }
+
+  private drawScrollBar(area: ScrollArea, view: Rect, f: ScrollFrame, axis: 'x' | 'y' = 'y') {
+    const ctx = this.ctx;
+    const drawn = this.scrollBar(area, view, f.offset, axis);
     if (drawn && f.bar > 0.004) {
       const wide = 3 * f.wide;
-      const r = new Rect(vec2(view.max.x - BAR_INSET - BAR_WIDTH - wide, drawn.top), vec2(view.max.x - BAR_INSET, drawn.top + drawn.length));
+      const r = drawn.strip(drawn.top, drawn.length, BAR_INSET, BAR_WIDTH + wide);
       ctx.paint.fill(r, Corner.CAPSULE, Color.black(0.38).lerp(Color.white(0.45), this.surface.darkness()).fade(f.bar));
     }
     if (f.moving) ctx.requestRepaint();
@@ -1611,21 +1679,23 @@ export class Ui {
   }
 
   // Where the bar of `area` goes in `view`: shorter while the content stretches past an end.
-  private scrollBar(area: ScrollArea, view: Rect, offset = area.offset) {
-    const max = area.max();
+  private scrollBar(area: ScrollArea, view: Rect, offset: number, axis: 'x' | 'y') {
+    const max = (axis === 'x' ? area.x : area).max();
     if (max <= 1) return null;
     const ends = barEnds(area.corner);
-    const trackTop = view.min.y + ends;
-    const track = view.height() - ends * 2;
+    const size = view.size()[axis];
+    const trackTop = view.min[axis] + ends;
+    const track = size - ends * 2;
     if (track < 8) return null;
-    const full = Math.min(Math.max((view.height() / (max + view.height())) * track, Math.min(28, track)), track);
+    const full = Math.min(Math.max((size / (max + size)) * track, Math.min(28, track)), track);
     const over = Math.abs(offset - Math.min(Math.max(offset, 0), max));
     const length = Math.max(full - over * 0.6, 12);
     const travel = track - length;
     const top = trackTop + travel * Math.min(Math.max(offset / max, 0), 1);
-    const hit = new Rect(vec2(view.max.x - 14, trackTop), vec2(view.max.x, trackTop + track));
-    const thumb = new Rect(vec2(view.max.x - 14, top), vec2(view.max.x, top + length));
-    return { top, length, trackTop, travel, hit, thumb };
+    const strip = (start: number, span: number, inset: number, thickness: number) => axis === 'x'
+      ? Rect.fromMinSize(vec2(start, view.max.y - inset - thickness), vec2(span, thickness))
+      : Rect.fromMinSize(vec2(view.max.x - inset - thickness, start), vec2(thickness, span));
+    return { top, length, trackTop, travel, strip, hit: strip(trackTop, track, 0, 14), thumb: strip(top, length, 0, 14) };
   }
 
   /**
