@@ -11,7 +11,7 @@
 import type { AccessAction, AccessHost, AccessInfo, AccessNode } from './access.ts';
 import { Adapter } from '../adapt.ts';
 import { Spring, type Tuning } from '../animation.ts';
-import { Rect, Vec2 } from '../geometry.ts';
+import { Rect, Vec2, vec2 } from '../geometry.ts';
 import { PaintList } from '../gpu/paint-list.ts';
 import type { GlyphSource } from '../gpu/text.ts';
 import { Theme } from '../theme.ts';
@@ -100,13 +100,15 @@ export interface Response {
   readonly pointer: Vec2 | null;
 }
 
+type ScrollDirection = 'vertical' | 'horizontal' | 'both';
+
 interface Hit {
   readonly id: string;
   readonly rect: Rect;
   readonly sense: Sense;
   readonly layer: number;
   /** Registered by {@link Context.scrollArea}: takes the wheel, not the pointer. */
-  readonly scroll?: boolean;
+  readonly scroll?: ScrollDirection;
   /** A text control, which needs the native input focused within the press. */
   readonly text?: TextKind;
   /** The smaller part a finger presses, where a finger swipe should go to what lies under the rest. */
@@ -173,7 +175,10 @@ export class Context {
   private prevHits: Hit[] = [];
   private hovered: string | null = null;
   private releasedOver: string | null = null;
-  private scrollTarget: string | null = null;
+  private scrollX: string | null = null;
+  private scrollY: string | null = null;
+  private pendingSwipe: { x: string; y: string } | null = null;
+  private swipeStarted = false;
   private revealing = false;
   private revealRect: Rect | null = null;
   private revealed = 0;
@@ -301,7 +306,9 @@ export class Context {
     this.cursor = null;
     this.hovered = null;
     this.releasedOver = null;
-    this.scrollTarget = null;
+    this.scrollX = this.scrollY = null;
+    this.swipeStarted = false;
+    if (this.pressedNow || (!this.down && !this.releasedNow)) this.pendingSwipe = null;
     const p = this.pointerAt;
     if (p) {
       const hover = this.hitAt(p);
@@ -310,13 +317,35 @@ export class Context {
       // Down and release can arrive in one frame. Capture at the press, but test clicks at release.
       const { control, scroll, area, top } = this.pressedNow && (p.x !== this.origin.x || p.y !== this.origin.y)
         ? this.hitAt(this.origin) : hover;
-      // A scroll area under another layer does not scroll.
-      if (scroll && (!control || this.compareLayers(scroll.layer, control.layer) >= 0)) this.scrollTarget = scroll.id;
+      const layerCmp = scroll && control ? this.compareLayers(scroll.layer, control.layer) : 0;
+      if (scroll && layerCmp >= 0 && (this.wheelDelta !== Vec2.ZERO || (this.pressedNow && this.touch))) {
+        this.scrollX = scroll.scroll === 'vertical' ? null : scroll.id;
+        this.scrollY = scroll.scroll === 'horizontal' ? null : scroll.id;
+        // Only enclosing Ui scopes on the same layer may take the other axis.
+        for (let i = area - 1; i >= 0 && (!this.scrollX || !this.scrollY); i--) {
+          const parent = this.prevHits[i]!;
+          if (!parent.scroll || parent.layer !== scroll.layer || !scroll.id.startsWith(parent.id + '/')) continue;
+          if (parent.scroll !== 'vertical') this.scrollX ??= parent.id;
+          if (parent.scroll !== 'horizontal') this.scrollY ??= parent.id;
+        }
+      }
       // A finger drags the scroll area unless it landed on a control drawn over it. The control
       // under it then stays hovered but not pressed.
-      const layerCmp = scroll && control ? this.compareLayers(scroll.layer, control.layer) : 0;
-      const fingerScroll = !!scroll && this.pressedNow && this.touch && (!control || layerCmp > 0 || (layerCmp === 0 && area > top));
-      if (fingerScroll) this.active = scroll!.id;
+      const fingerScroll = !!scroll && this.pressedNow && this.touch &&
+        (!control || layerCmp > 0 || (layerCmp === 0 && (area > top || control.sense === 'hover')));
+      if (fingerScroll) {
+        if (this.scrollX && this.scrollY && this.scrollX !== this.scrollY) {
+          this.pendingSwipe = { x: this.scrollX, y: this.scrollY };
+        } else this.active = scroll.id;
+      }
+      if (this.pendingSwipe) {
+        const delta = p.sub(this.origin);
+        if (delta.length() >= 4) {
+          this.active = Math.abs(delta.x) > Math.abs(delta.y) ? this.pendingSwipe.x : this.pendingSwipe.y;
+          this.pendingSwipe = null;
+          this.swipeStarted = true;
+        }
+      }
       if (control && this.pressedNow && control.sense !== 'hover' && !fingerScroll) this.active = control.id;
       // A press raises the layer it lands on above the others of its order.
       const pressed = fingerScroll ? scroll : control ?? scroll;
@@ -700,13 +729,14 @@ export class Context {
    * Registers `rect` as the scroll area `id` and returns how far the wheel scrolled it this
    * frame. Register it before its content, so the content takes the pointer.
    */
-  scrollArea(id: string, rect: Rect, clip: Rect = Rect.EVERYTHING): ScrollInput {
+  scrollArea(id: string, rect: Rect, clip: Rect = Rect.EVERYTHING, axis: ScrollDirection = 'both'): ScrollInput {
     const visible = rect.intersect(clip);
-    if (visible.width() > 0 && visible.height() > 0) this.hits.push({ id, rect: visible, sense: 'drag', scroll: true, layer: this.current });
+    if (visible.width() > 0 && visible.height() > 0) this.hits.push({ id, rect: visible, sense: 'drag', scroll: axis, layer: this.current });
     const held = this.active === id && (this.down || this.releasedNow);
     return {
-      wheel: this.scrollTarget === id ? this.wheelDelta : Vec2.ZERO,
-      pressed: held && this.pressedNow,
+      wheel: this.wheelDelta === Vec2.ZERO ? Vec2.ZERO :
+        vec2(this.scrollX === id ? this.wheelDelta.x : 0, this.scrollY === id ? this.wheelDelta.y : 0),
+      pressed: held && (this.pressedNow || this.swipeStarted),
       held: held && this.down,
       released: held && this.releasedNow,
       pointer: this.pointerAt,
@@ -721,12 +751,12 @@ export class Context {
   /**
    * The rectangle of the control that keyboard focus just moved to, for the scroll area around it
    * to bring into view, if that control was added after `mark`: inside the area, not before it.
-   * The innermost area takes it.
+   * A nested area can pass its viewport on to its parent for reveal.
    */
-  takeReveal(mark: number): Rect | null {
+  takeReveal(mark: number, viewport?: Rect): Rect | null {
     if (this.revealed === mark) return null;
     const r = this.revealRect;
-    this.revealRect = null;
+    this.revealRect = r && viewport ? viewport : null;
     return r;
   }
 
@@ -833,7 +863,12 @@ export class Context {
       if (!(this.touch && h.finger ? h.finger : h.rect).contains(p)) continue;
       if (h.scroll) {
         if (area < 0 || this.compareLayers(h.layer, hits[area]!.layer) >= 0) area = i;
-      } else if (top < 0 || this.compareLayers(h.layer, hits[top]!.layer) >= 0) top = i;
+      } else {
+        const previous = hits[top];
+        // Table rows highlight on hover but must not cover the scrollbar drawn over them.
+        if (previous?.finger && previous.layer === h.layer && h.sense === 'hover') continue;
+        if (!previous || this.compareLayers(h.layer, previous.layer) >= 0) top = i;
+      }
     }
     return { control: hits[top], scroll: hits[area], top, area };
   }
