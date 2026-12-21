@@ -4,6 +4,8 @@ import { rect, vec2 } from '../geometry.ts';
 import { Corner, Material } from '../material.ts';
 import { Context } from '../ui/context.ts';
 import { Ui } from '../ui/ui.ts';
+import { Button } from './button.ts';
+import { ScrollArea } from './scroll.ts';
 import { Panel } from './panel.ts';
 
 function fixture() {
@@ -124,5 +126,68 @@ test('a region clips overflowing content and restores paint and input layers aft
   click(100, 40);
   assert.equal(draw(), false);
   click(40, 40);
+  assert.equal(draw(), true);
+});
+
+test('a region inside a panel keeps its glass surface and receives clicks above the blocker', () => {
+  const { frame, click } = fixture();
+  const panel = new Panel(rect(0, 0, 180, 100));
+  const button = new Button('Open');
+  const draw = () => frame(ui => ui.panel(panel, body => body.region('actions', body.maxRect, child => {
+    assert.equal(child.surface, body.surface);
+    return child.button(button);
+  })));
+  draw();
+  click(30, 30);
+  assert.equal(draw(), true);
+});
+
+test('row-specific regions reuse the current layer as rows change', () => {
+  const { ctx, frame } = fixture();
+  frame(() => {});
+  const before = ctx.layer('before', 'content');
+  for (let i = 0; i < 100; i++) frame(ui => ui.region(String(i), ctx.screen, () => {}));
+  assert.equal(ctx.layer('after', 'content'), before + 1);
+});
+
+test('fixed clips exclude hidden buttons from Tab and accessibility, including on resize', () => {
+  const { ctx, frame } = fixture();
+  const panel = new Panel(rect(0, 0, 180, 120), { padding: 0 });
+  const button = new Button('Save');
+  let labels: string[] = [];
+  ctx.accessHost = { update: nodes => { labels = nodes.map(n => n.label); } };
+  const draw = () => frame(ui => ui.panel(panel, body => body.region('actions', ctx.screen, child => {
+    child.space(60);
+    return child.button(button);
+  })));
+  draw();
+  ctx.keyDown('Tab');
+  draw();
+  assert.ok(ctx.focused());
+  assert.deepEqual(labels, ['Save']);
+  panel.rect = rect(0, 0, 180, 40);
+  ctx.keyDown('Enter');
+  assert.equal(draw(), false);
+  assert.deepEqual(labels, []);
+  assert.equal(ctx.focused(), null);
+  assert.equal(ctx.keyDown('Tab'), false);
+});
+
+test('a visible scroll area in a region can still reveal a button on Tab', () => {
+  const { ctx, frame } = fixture();
+  ctx.theme.reduceMotion = true;
+  const area = new ScrollArea({ height: 80 });
+  const button = new Button('Save');
+  const draw = () => frame(ui => ui.region('page', rect(0, 0, 200, 100), body => body.scroll(area, content => {
+    content.space(250);
+    return content.button(button);
+  })));
+  draw();
+  draw();
+  ctx.keyDown('Tab');
+  draw();
+  draw();
+  assert.ok(area.offset > 0);
+  ctx.keyDown('Enter');
   assert.equal(draw(), true);
 });

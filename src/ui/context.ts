@@ -202,6 +202,7 @@ export class Context {
   private frameModal: number | null = null;
   private prevModal: number | null = null;
   private inert = false;
+  private focusClip: Rect | null = null;
   private readonly sizes = new Map<string, Vec2>();
   private contextTargets: ContextTarget[] = [];
   private prevContextTargets: ContextTarget[] = [];
@@ -455,7 +456,7 @@ export class Context {
 
   /** Tells assistive technology what control `id` at `rect` is. Call it every frame the control shows. */
   describe(id: string, rect: Rect, info: AccessInfo) {
-    if (this.accessHost && !this.inert) this.nodes.push({ ...info, id, rect, layer: this.current });
+    if (this.accessHost && !this.inert && !this.clipped(rect)) this.nodes.push({ ...info, id, rect, layer: this.current });
   }
   /** A screen reader acted on control `id`. The control sees it in the next frame. */
   accessAction(id: string, action: AccessAction) {
@@ -557,11 +558,14 @@ export class Context {
   /** Runs `f` with everything it registers and draws on `layer`. */
   withLayer<R>(layer: number, f: () => R): R {
     const [oldLayer, oldPaint] = [this.current, this.paint.layer];
+    const oldClip = this.focusClip;
+    if (layer !== oldLayer) this.focusClip = null;
     this.current = layer;
     this.paint.layer = layer;
     try {
       return f();
     } finally {
+      this.focusClip = oldClip;
       this.current = oldLayer;
       this.paint.layer = oldPaint;
     }
@@ -711,7 +715,7 @@ export class Context {
 
   /** Registers `rect` as control `id` for this frame and returns how it was used. */
   interact(id: string, rect: Rect, sense: Sense, clip: Rect = Rect.EVERYTHING, text?: TextKind, finger?: Rect): Response {
-    if (this.inert) {
+    if (this.inert || this.clipped(rect)) {
       return {
         id, rect, hovered: false, held: false, pressed: false, released: false,
         clicked: false, focused: false, delta: Vec2.ZERO, pointer: null,
@@ -813,9 +817,30 @@ export class Context {
     return this.time ?? 0;
   }
 
+  withFocusClip<R>(bounds: Rect, f: () => R, scrollX = false, scrollY = false): R {
+    const old = this.focusClip;
+    if (!old && (scrollX || scrollY)) return f();
+    const clip = old ? old.intersect(bounds) : bounds;
+    // Only a scrollable axis can bring offscreen controls back into view.
+    this.focusClip = (scrollX || scrollY) && clip.isPositive()
+      ? new Rect(vec2(scrollX ? -Infinity : clip.min.x, scrollY ? -Infinity : clip.min.y),
+                 vec2(scrollX ? Infinity : clip.max.x, scrollY ? Infinity : clip.max.y))
+      : clip;
+    try {
+      return f();
+    } finally {
+      this.focusClip = old;
+    }
+  }
+
+  private clipped(rect: Rect): boolean {
+    const clip = this.focusClip;
+    return clip !== null && (!clip.isPositive() || !clip.intersects(rect));
+  }
+
   /** Puts `id`, drawn at `rect`, in the Tab order of this frame. */
   focusable(id: string, rect?: Rect) {
-    if (this.inert) return;
+    if (this.inert || (rect && this.clipped(rect))) return;
     this.focusItems.push({ id, layer: this.current });
     if (rect) this.focusRects.set(id, { rect, layer: this.current });
     if (this.focus !== id) return;
