@@ -14,13 +14,13 @@ It supports real-time refraction, blur, spring animations and interactive contro
 ## Install
 
 ```sh
-npm install web-glass
+npm install @abirwalker/web-glass
 ```
 
 Import controls from the package entry point in a browser project that supports ES modules.
 
 ```ts
-import { Button, Context, Renderer, Ui } from 'web-glass';
+import { Button, Context, Renderer, Ui } from '@abirwalker/web-glass';
 ```
 
 See [the demo source](https://github.com/abirwalker/web-glass/blob/main/demo/glass.ts) for a complete example of how to set up a canvas, handle input and draw each frame.

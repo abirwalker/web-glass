@@ -41,12 +41,12 @@ try {
   writeFileSync(join(consumer, 'package.json'), '{"private":true,"type":"module"}');
   npm(consumer, 'install', '--offline', '--ignore-scripts', '--no-audit', '--no-fund', current.archive);
   // TypeScript can fall back to adjacent declarations even when the explicit types path is broken.
-  const installed = join(consumer, 'node_modules/web-glass');
+  const installed = join(consumer, 'node_modules/@abirwalker/web-glass');
   const entry = JSON.parse(readFileSync(join(installed, 'package.json'), 'utf8')).exports['.'];
   assert.equal(entry.types, './lib/index.d.ts', 'Unexpected declaration entry point');
   assert.equal(entry.default, './lib/index.js', 'Unexpected JavaScript entry point');
   writeFileSync(join(consumer, 'test.ts'), `
-import { Button, Renderer } from 'web-glass';
+import { Button, Renderer } from '@abirwalker/web-glass';
 if (new Button('OK').label !== 'OK' || typeof Renderer.create !== 'function') throw Error('Invalid package exports');
 `);
   writeFileSync(join(consumer, 'tsconfig.json'), JSON.stringify({
