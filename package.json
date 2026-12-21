@@ -1,10 +1,25 @@
 {
   "name": "web-glass",
-  "version": "0.0.0",
-  "private": true,
-  "description": "Liquid Glass UI for the web, rendered in real time on WebGPU",
+  "version": "0.1.0",
+  "description": "A TypeScript library for building Liquid Glass interfaces on the web with WebGPU.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/abirwalker/web-glass.git"
+  },
+  "homepage": "https://github.com/abirwalker/web-glass#readme",
+  "bugs": {
+    "url": "https://github.com/abirwalker/web-glass/issues"
+  },
+  "keywords": [
+    "webgpu",
+    "liquid-glass",
+    "typescript",
+    "ui",
+    "canvas"
+  ],
   "license": "MIT OR Apache-2.0",
   "type": "module",
+  "types": "./lib/index.d.ts",
   "exports": {
     ".": {
       "types": "./lib/index.d.ts",
