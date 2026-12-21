@@ -4,6 +4,8 @@ A TypeScript library for building Liquid Glass interfaces on the web with WebGPU
 
 It supports real-time refraction, blur, spring animations and interactive controls. No runtime dependencies.
 
+See the [documentation](https://github.com/abirwalker/web-glass/wiki) for setup instructions, examples and the API reference.
+
 <p align="center">
   <picture>
     <source media="(prefers-reduced-motion: reduce)" srcset="https://raw.githubusercontent.com/abirwalker/web-glass/main/docs/components-dark.webp">
@@ -56,4 +58,4 @@ The demo's photo is "Orange clouds over mountains" by Nitish Meena, from [Wikime
 
 ## License
 
-MIT or Apache 2.0, at your option, the same as rust-glass. See [LICENSE-MIT](https://github.com/abirwalker/web-glass/blob/main/LICENSE-MIT) and [LICENSE-APACHE](https://github.com/abirwalker/web-glass/blob/main/LICENSE-APACHE).
+MIT or Apache 2.0, at your option. See [LICENSE-MIT](https://github.com/abirwalker/web-glass/blob/main/LICENSE-MIT) and [LICENSE-APACHE](https://github.com/abirwalker/web-glass/blob/main/LICENSE-APACHE).
