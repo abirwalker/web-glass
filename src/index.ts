@@ -32,7 +32,7 @@ export { Checkbox, RadioGroup, type CheckFrame } from './widgets/checkbox.ts';
 export { ContextMenu, type ContextMenuOptions } from './widgets/context-menu.ts';
 export { Popup, type PopupFrame } from './widgets/popup.ts';
 export type { GaugeOptions, SpinnerOptions } from './widgets/progress.ts';
-export { ScrollArea, type ScrollFrame, type ScrollOptions } from './widgets/scroll.ts';
+export { ScrollArea, type ScrollAxis, type ScrollFrame, type ScrollOptions } from './widgets/scroll.ts';
 export { Segmented, type MeasureLabel, type SegmentedFrame, type SegmentedOptions } from './widgets/segmented.ts';
 export { Select, type SelectOptions } from './widgets/select.ts';
 export { Sheet, type SheetFrame, type SheetOptions, type SheetPlacement } from './widgets/sheet.ts';

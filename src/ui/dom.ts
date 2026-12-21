@@ -371,8 +371,12 @@ export function listen(canvas: HTMLCanvasElement, ctx: Context): () => void {
   const wheel = (e: WheelEvent) => {
     // Ctrl with the wheel is the browser's zoom, and a pinch on a trackpad arrives as it.
     if (e.ctrlKey) return;
-    const unit = e.deltaMode === WheelEvent.DOM_DELTA_LINE ? 16 : e.deltaMode === WheelEvent.DOM_DELTA_PAGE ? canvas.clientHeight : 1;
-    ctx.wheel(vec2(e.deltaX * unit, e.deltaY * unit), at(e));
+    // Some browsers already translate Shift+wheel into a horizontal delta.
+    const shift = e.shiftKey && e.deltaX === 0;
+    const page = e.deltaMode === WheelEvent.DOM_DELTA_PAGE;
+    const unit = e.deltaMode === WheelEvent.DOM_DELTA_LINE ? 16 : 1;
+    ctx.wheel(vec2((shift ? e.deltaY : e.deltaX) * (page ? canvas.clientWidth : unit),
+      shift ? 0 : e.deltaY * (page ? canvas.clientHeight : unit)), at(e));
     e.preventDefault();
   };
   // While the canvas or a mirror element has focus, Tab, Space and arrows are the controls', not the page's.
