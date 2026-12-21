@@ -19,6 +19,7 @@ import type { ImageFit, Picture } from '../picture.ts';
 import type { ColorPicker } from '../widgets/color-picker.ts';
 import { applyPress } from '../widgets/press.ts';
 import type { NavList } from '../widgets/list.ts';
+import type { Panel } from '../widgets/panel.ts';
 import type { Collapsing } from '../widgets/collapsing.ts';
 import { WINDOW_BAR, type FloatingWindow } from '../widgets/window.ts';
 import type { Alert } from '../widgets/alert.ts';
@@ -1104,6 +1105,49 @@ export class Ui {
     }
     if (moving) ctx.requestRepaint();
     return r.clicked;
+  }
+
+  /**
+   * Draws a fixed glass panel without advancing the layout cursor. The glass blocks input
+   * to controls behind it. Coordinates are in screen points, including inside a scroll area.
+   */
+  panel<R>(panel: Panel, f: (ui: Ui) => R): R {
+    this.ctx.claim(panel, 'Panel');
+    return this.fixedContent(`panel/${panel.key}`, panel.rect.snap(this.ctx.pixelsPerPoint), f, panel);
+  }
+
+  /** A plain content layer at a fixed rectangle. Use the same name each frame. */
+  region<R>(name: string, bounds: Rect, f: (ui: Ui) => R): R {
+    return this.fixedContent(`${this.id}/region/${name}`, bounds, f);
+  }
+
+  private fixedContent<R>(id: string, bounds: Rect, f: (ui: Ui) => R, panel?: Panel): R {
+    const ctx = this.ctx;
+    const p = ctx.paint;
+    return ctx.withLayer(ctx.layer(id, panel?.order ?? 'content'), () => {
+      const oldClip = p.clip;
+      try {
+        let inner = bounds;
+        let surface: Surface | undefined;
+        if (panel) {
+          ctx.interact(`${id}/block`, bounds, 'hover', this.clip);
+          const glass = Glass.of(bounds, panel.corner, panel.material ?? ctx.theme.thick);
+          surface = backdropSurface(ctx.adapter.prepare(panel.key, glass, panel.adaptive));
+          // Keep the outer shadow, then clip the controls to the panel itself.
+          p.clip = oldClip.intersect(this.clip);
+          p.addGlass(glass);
+          const pad = Vec2.splat(Math.max(0, panel.padding));
+          inner = bounds.shrink2(pad.min(bounds.size().mul(0.5)));
+        }
+        const ui = new Ui(ctx, inner, id, surface);
+        ui.spacing = this.spacing;
+        ui.clip = this.clip.intersect(bounds);
+        p.clip = oldClip.intersect(ui.clip);
+        return f(ui);
+      } finally {
+        p.clip = oldClip;
+      }
+    });
   }
 
   /**
