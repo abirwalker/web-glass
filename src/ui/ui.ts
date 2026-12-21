@@ -24,6 +24,7 @@ import { WINDOW_BAR, type FloatingWindow } from '../widgets/window.ts';
 import type { Alert } from '../widgets/alert.ts';
 import { Button, buttonContent } from '../widgets/button.ts';
 import type { ButtonGroup } from '../widgets/button-group.ts';
+import type { SplitButton } from '../widgets/split-button.ts';
 import { graphemeStops, type EditableText, type TextField } from '../widgets/text-field.ts';
 import { lineOf, wrap, type TextArea } from '../widgets/text-area.ts';
 import { CHECK_BOX, CHECK_GAP, CHECK_ROW, type CheckFrame, type Checkbox, type RadioGroup } from '../widgets/checkbox.ts';
@@ -437,6 +438,12 @@ export class Ui {
     this.focusRing(id, f.box, f.corner);
     if (f.moving) ctx.requestRepaint();
     return { id, rect };
+  }
+
+  /** Reserves the expanded layout and returns the chosen action index, or `null`. */
+  splitButton(button: SplitButton): number | null {
+    this.ctx.claim(button, 'SplitButton');
+    return button.show(this);
   }
 
   /**
