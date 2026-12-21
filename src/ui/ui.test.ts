@@ -35,6 +35,23 @@ test('a centered row takes its size from the last frame and settles on the secon
   assert.equal(a.min.y, 25, 'shorter items are centered in the row');
 });
 
+test('a slider takes a quick track click once even if the pointer has moved on', () => {
+  for (const touch of [false, true]) {
+    const ctx = new Context();
+    const slider = new Slider(0);
+    const draw = () => frame(ctx, ui => ui.slider(slider));
+    draw();
+    const center = vec2(170, 36);
+    ctx.pointerDown(center, touch);
+    ctx.pointerUp(center);
+    ctx.pointerMove(vec2(295, 36));
+    assert.equal(draw(), true);
+    assert.equal(slider.value, 0.5);
+    assert.equal(slider.isHeld(), false);
+    assert.equal(draw(), false);
+  }
+});
+
 test('a slider follows a drag routed by the context', () => {
   const ctx = new Context();
   const s = new Slider(0);
