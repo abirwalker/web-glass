@@ -1,5 +1,5 @@
 {
-  "name": "web-glass",
+  "name": "@abirwalker/web-glass",
   "version": "0.1.0",
   "description": "A TypeScript library for building Liquid Glass interfaces on the web with WebGPU.",
   "repository": {
