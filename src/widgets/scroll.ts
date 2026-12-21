@@ -1,5 +1,5 @@
 /**
- * A vertical scroll area, ported from rust-glass's ScrollArea, with touch scrolling added in the
+ * A scroll area, ported from rust-glass's ScrollArea, with touch scrolling added in the
  * way iOS scrolls: the content follows the finger, keeps gliding after a flick and slows down,
  * and past either end it stretches with resistance and springs back.
  *
@@ -54,9 +54,13 @@ const WHEEL_MOTION = tuning(0.24, 1);
 const SAMPLE_WINDOW = 0.1;
 
 export interface ScrollOptions {
+  /** Defaults to vertical. Horizontal scrolling also accepts Shift+wheel. */
+  axis?: 'vertical' | 'horizontal' | 'both';
+  /** Minimum width of the scrollable layout, excluding padding. Useful for wide tables. */
+  contentWidth?: number;
   /** Height of the area in points. Without one it fills the rest of its column. */
   height?: number;
-  /** Points over which content fades out at the top and bottom edges once it can scroll there. */
+  /** Width of the fade at each scrollable edge, in points. */
   fade?: number;
   /** Room between the area's edges and its content, in points: `x` on the sides, `y` at the top and bottom. */
   padding?: { x: number; y: number };
@@ -64,15 +68,8 @@ export interface ScrollOptions {
   corner?: number;
 }
 
-export class ScrollArea {
-  /** Height of the area in points. Without one it fills the rest of its column. */
-  height: number | undefined;
-  /** Points over which content fades out at the top and bottom edges once it can scroll there. */
-  fade: number;
-  /** Room between the area's edges and its content, in points: `x` on the sides, `y` at the top and bottom. */
-  padding: { readonly x: number; readonly y: number };
-  /** Corner radius of what the area sits in, so the scroll bar stays clear of a rounded corner. */
-  corner: number;
+/** Motion, bounds and scrollbar state along one axis. */
+export class ScrollAxis {
   /** @internal Where on the scroll bar the pointer holds it. */
   barGrab = 0;
 
@@ -91,13 +88,6 @@ export class ScrollArea {
   private readonly wideSpring = new Spring(0);
   private lastMove = -Infinity;
 
-  constructor(options: ScrollOptions = {}) {
-    this.height = options.height;
-    this.fade = options.fade ?? 0;
-    this.padding = options.padding ?? { x: 0, y: 0 };
-    this.corner = options.corner ?? 0;
-  }
-
   /** How far the content is scrolled, in points. */
   get offset(): number {
     return this.spring.value;
@@ -111,7 +101,7 @@ export class ScrollArea {
     return this.dragging;
   }
 
-  /** Records the height of the area and of what it holds, as laid out this frame. */
+  /** Records the viewport and content lengths, as laid out this frame. */
   measure(view: number, content: number): boolean {
     const changed = Math.abs(content - this.content) > 0.5 || Math.abs(view - this.view) > 0.5;
     this.view = view;
@@ -132,7 +122,7 @@ export class ScrollArea {
     this.lastMove = now;
   }
 
-  /** A finger went down at height `y`: the content stops and follows it. */
+  /** A finger went down at coordinate `y`: the content stops and follows it. */
   press(y: number, now: number) {
     this.dragging = true;
     this.motion = SETTLE;
@@ -143,7 +133,7 @@ export class ScrollArea {
     this.samples = [{ t: now, y }];
     this.lastMove = now;
   }
-  /** The finger moved to height `y`. */
+  /** The finger moved along this axis. */
   drag(y: number, now: number) {
     if (!this.dragging) return;
     this.target = this.grabOffset + (this.grabY - y);
@@ -162,6 +152,13 @@ export class ScrollArea {
     const still = now - last.t > 0.06;
     this.velocity = span > 0.005 && !still ? Math.max(Math.min((first.y - last.y) / span, 8000), -8000) : 0;
     this.samples = [];
+  }
+
+  /** A cancelled gesture must not start a fling. */
+  cancel() {
+    this.dragging = false;
+    this.samples = [];
+    this.velocity = 0;
   }
 
   /** Moves the content to `offset` at once, as dragging the scroll bar does. */
@@ -237,5 +234,30 @@ export class ScrollArea {
     const limit = 46;
     const f = Math.min(Math.abs(over) / limit, 0.95);
     return inside + Math.sign(over) * ((1 / (1 - f) - 1) * limit) / 0.55;
+  }
+}
+
+/** Existing offset, max() and jump() refer to vertical movement. Use `area.x` for horizontal movement. */
+export class ScrollArea extends ScrollAxis {
+  readonly axis: NonNullable<ScrollOptions['axis']>;
+  contentWidth: number;
+  height: number | undefined;
+  fade: number;
+  padding: { readonly x: number; readonly y: number };
+  corner: number;
+  private horizontal?: ScrollAxis;
+
+  get x(): ScrollAxis {
+    return this.horizontal ??= new ScrollAxis();
+  }
+
+  constructor(options: ScrollOptions = {}) {
+    super();
+    this.axis = options.axis ?? 'vertical';
+    this.contentWidth = options.contentWidth ?? 0;
+    this.height = options.height;
+    this.fade = options.fade ?? 0;
+    this.padding = options.padding ?? { x: 0, y: 0 };
+    this.corner = options.corner ?? 0;
   }
 }
