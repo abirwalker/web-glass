@@ -3,6 +3,7 @@ import { Rect, vec2 } from '../geometry.ts';
 import type { Icon } from '../icon.ts';
 import type { Theme } from '../theme.ts';
 import { motionTuning } from './thumb.ts';
+import { DragGroup, type ReorderMove } from './drag-drop.ts';
 
 export interface NavItem {
   readonly icon: Icon;
@@ -13,15 +14,32 @@ const ROW = 38;
 const PITCH = ROW + 2;
 
 export class NavList {
-  readonly items: readonly NavItem[];
+  private entries: readonly NavItem[];
+  /** Show trailing grips for drag and drop and keyboard reordering. */
+  reorderable = false;
+  /** @internal */
+  readonly moves = new DragGroup<NavItem>();
   private index = 0;
   private readonly slide: Spring;
 
   constructor(items: readonly NavItem[], selected = 0) {
     if (!items.length) throw new RangeError('NavList needs at least one item');
-    this.items = items;
+    this.entries = items;
     this.selected = selected;
     this.slide = new Spring(this.index * PITCH);
+  }
+
+  get items(): readonly NavItem[] {
+    return this.entries;
+  }
+
+  /** @internal Keep selection on the same item without modifying the caller's array. */
+  move({ from, to }: ReorderMove) {
+    const selected = this.items[this.selected]!;
+    const next = [...this.items];
+    next.splice(to, 0, ...next.splice(from, 1));
+    this.entries = next;
+    this.selected = next.indexOf(selected);
   }
 
   get selected() {
