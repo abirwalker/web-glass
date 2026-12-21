@@ -10,12 +10,13 @@
     canvas { display: block; position: fixed; inset: 0; width: 100%; height: 100%; touch-action: none; }
     #passes { position: fixed; right: 16px; top: 12px; padding: 6px 12px; border-radius: 999px; background: rgb(0 0 0 / 55%); pointer-events: none; }
     #caption { position: fixed; left: 16px; bottom: 12px; padding: 6px 12px; border-radius: 999px; background: rgb(0 0 0 / 55%); pointer-events: none; }
+    @media (max-width: 960px) { #caption span { display: none; } }
     #error { position: fixed; inset: 0; display: none; place-items: center; padding: 32px; text-align: center; background: #111; }
   </style>
 </head>
 <body>
   <canvas id="glass"></canvas>
-  <div id="caption">Drag a panel by an empty spot or scroll it. Tab moves between controls and arrows adjust them, 1 to 6 pick the backdrop, M flips the switch.</div>
+  <div id="caption">Press + for demo tools.<span> Drag panels by an empty spot. Tab moves between controls, 1 to 6 pick a backdrop, M toggles motion.</span></div>
   <div id="passes"></div>
   <div id="error"></div>
   <script type="module" src="../dist/demo/glass.js"></script>

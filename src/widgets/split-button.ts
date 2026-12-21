@@ -83,6 +83,7 @@ export class SplitButton {
       // A travelling drop must never steal a click from the opener or another action.
       const cell = Rect.fromCenterSize(home.center().add(offset), Vec2.splat(pitch));
       const response = this.open ? ui.interact(part, rect.intersect(cell), 'click') : undefined;
+      if (response?.hovered) ui.tooltip(item.label);
       if (response?.clicked) clicked = i;
       const frame = press(this.drops[i]!, rect, response);
       if (frame.glow && (!glow || frame.glow.strength > glow.strength)) glow = frame.glow;

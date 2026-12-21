@@ -4,7 +4,7 @@
 // The Photo backdrop is a picture the library draws itself, under the glass.
 import {
   Alert, Button, ButtonGroup, Checkbox, Collapsing, Color, ColorPicker, Context, ContextMenu, Corner, DragValue, FloatingWindow, Glass, glassShape, ICONS, listen, Material, NavList, newKey, Picture, Popup, RadioGroup, Rect, rect,
-  Renderer, runFrames, ScrollArea, Segmented, Select, Sheet, Slider, SpringRect, Stepper, Surface, Switch, TabBar, TextArea, TextField, Theme, Toast, Tuning, Ui, Vec2, vec2,
+  Renderer, runFrames, ScrollArea, Segmented, Select, Sheet, Slider, SplitButton, SpringRect, Stepper, Surface, Switch, TabBar, TextArea, TextField, Theme, Toast, Tuning, Ui, Vec2, vec2,
   type Icon,
 } from '../src/index.ts';
 
@@ -190,9 +190,11 @@ function makePanel(name: string, title: string, home: Rect, content: (ui: Ui, sc
 const sceneMenu = new Button('Glow', { icon: 'Photo', minWidth: 122 });
 const scenePopup = new Popup(220);
 const pause = new Button('Pause', { kind: 'prominent', icon: 'Pause' });
-const reset = new Button('Reset panels', { kind: 'clear', icon: 'Window' });
-const openSheet = new Button('Sheet', { kind: 'clear', icon: 'Layers' });
-const openShortcuts = new Button('Shortcuts', { kind: 'clear', icon: 'Info' });
+const tools = new SplitButton('Plus', [
+  { icon: 'Window', label: 'Reset panels', tint: Color.ORANGE },
+  { icon: 'Layers', label: 'Sheet', tint: Color.BLUE },
+  { icon: 'Keyboard', label: 'Shortcuts', tint: Color.TEAL },
+]);
 const shortcuts = new FloatingWindow('Shortcuts', { at: vec2(innerWidth / 2 - 140, 120), open: false, closable: true });
 const demoSheet = new Sheet({ title: 'Sheet options', width: 380 });
 const sheetPlacement = new Segmented(['Center', 'Bottom'], 0, measureLabel);
@@ -417,9 +419,16 @@ function frame(now: number) {
   }
 
   if (!sceneTabs.isHeld()) sceneTabs.selected = scenes.value - 1;
-  if (ui.tabBar(sceneTabs, vec2(width / 2, tabPlace.selected === 0 ? 52 : height - 136))) scenes.value = sceneTabs.selected + 1;
-  pause.label = pause.icon = animate.on ? 'Pause' : 'Play';
-  const row = new Ui(ctx, Rect.fromMinSize(vec2(0, height - 70 - theme.controlHeight / 2), vec2(width, theme.controlHeight)), 'buttons');
+  const stacked = width < 600;
+  const toolsY = height - 80;
+  const toolbarY = stacked ? toolsY - 58 : toolsY;
+  if (ui.tabBar(sceneTabs, vec2(width / 2, tabPlace.selected === 0 ? 52 : toolbarY - 66))) scenes.value = sceneTabs.selected + 1;
+  const motionLabel = animate.on ? 'Pause' : 'Play';
+  pause.icon = motionLabel;
+  pause.label = width < 360 ? '' : motionLabel;
+  // Center the closed toolbar while leaving room for three actions to its right.
+  const inset = stacked ? 0 : Math.min(3 * 64, width - 600);
+  const row = new Ui(ctx, rect(inset, toolbarY - 26, width - inset, 52), 'buttons');
   row.spacing = 12;
   row.horizontal(r => {
     sceneMenu.label = SCENE_LIST[scenes.value - 1]!.label;
@@ -435,15 +444,11 @@ function frame(now: number) {
     });
     const step = r.buttonGroup(stepScene);
     if (step !== null) scenes.value = (scenes.value + (step === 0 ? SCENES - 2 : 0)) % SCENES + 1;
-    if (r.button(pause)) animate.toggle();
+    if (r.name(motionLabel).button(pause)) animate.toggle();
     r.tooltip(`${animate.on ? 'Pause' : 'Play'} the backdrop (M)`);
-    if (r.button(reset)) resetPanels();
-    r.tooltip('Move the panels back to where they started');
-    if (r.button(openSheet)) demoSheet.open = true;
-    r.tooltip('Open the modal sheet and alert demo');
-    if (r.button(openShortcuts)) shortcuts.open = !shortcuts.open;
-    r.tooltip('Show the keyboard shortcuts in a window you can drag');
+    if (!stacked) showTools(r);
   }, 'center');
+  if (stacked) showTools(new Ui(ctx, rect((width - 244) / 2, toolsY - 26, 244, 52), 'tools'));
   ui.window(shortcuts, win => {
     win.secondary('1 to 6: choose a backdrop');
     win.secondary('M: pause or play the backdrop');
@@ -496,5 +501,11 @@ function frame(now: number) {
     shownPasses = passes;
     passInfo.textContent = `Glass drawn in ${passes} ${passes === 1 ? 'pass' : 'passes'}`;
   }
+}
+function showTools(ui: Ui) {
+  const action = ui.name('Demo tools').splitButton(tools);
+  if (action === 0) resetPanels();
+  if (action === 1) demoSheet.open = true;
+  if (action === 2) shortcuts.open = !shortcuts.open;
 }
 const loop = runFrames(ctx, renderer, frame);
