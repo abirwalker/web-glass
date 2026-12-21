@@ -1179,7 +1179,7 @@ export class Ui {
     return this.fixedContent(`panel/${panel.key}`, panel.rect.snap(this.ctx.pixelsPerPoint), f, panel);
   }
 
-  /** A plain content layer at a fixed rectangle. Use the same name each frame. */
+  /** A fixed rectangle on the current layer. Use the same name each frame. */
   region<R>(name: string, bounds: Rect, f: (ui: Ui) => R): R {
     return this.fixedContent(`${this.id}/region/${name}`, bounds, f);
   }
@@ -1187,11 +1187,11 @@ export class Ui {
   private fixedContent<R>(id: string, bounds: Rect, f: (ui: Ui) => R, panel?: Panel): R {
     const ctx = this.ctx;
     const p = ctx.paint;
-    return ctx.withLayer(ctx.layer(id, panel?.order ?? 'content'), () => {
+    const draw = () => {
       const oldClip = p.clip;
       try {
         let inner = bounds;
-        let surface: Surface | undefined;
+        let surface = this.surface;
         if (panel) {
           ctx.interact(`${id}/block`, bounds, 'hover', this.clip);
           const glass = Glass.of(bounds, panel.corner, panel.material ?? ctx.theme.thick);
@@ -1206,11 +1206,12 @@ export class Ui {
         ui.spacing = this.spacing;
         ui.clip = this.clip.intersect(bounds);
         p.clip = oldClip.intersect(ui.clip);
-        return f(ui);
+        return ctx.withFocusClip(panel ? p.clip : bounds, () => f(ui));
       } finally {
         p.clip = oldClip;
       }
-    });
+    };
+    return panel ? ctx.withLayer(ctx.layer(id, panel.order), draw) : draw();
   }
 
   /**
@@ -1579,7 +1580,7 @@ export class Ui {
     ui.spacing = this.spacing;
     ui.clip = this.clip.intersect(view);
     const mark = ctx.revealMark();
-    const out = f(ui);
+    const out = ctx.withFocusClip(view, () => f(ui), !!x, !!y);
     p.clip = oldClip;
     p.mask = oldMask;
 
