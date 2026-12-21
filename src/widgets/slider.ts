@@ -118,7 +118,8 @@ export class Slider {
     const toX = (v: number) => x0 + (x1 - x0) * Math.min(Math.max((v - lo) / span, 0), 1);
 
     let over = 0;
-    if (this.held) {
+    // A track click can start and finish between frames without ever lifting the thumb.
+    if (this.held || this.pressed) {
       // Grabbing the thumb keeps the offset to the pointer.
       if (this.pressed) {
         const at = this.thumb.pos.value + ox;

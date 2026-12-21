@@ -913,7 +913,7 @@ export class Ui {
     const fraction = slider.step === null && slider.min === 0 && slider.max === 1;
     const valueText = slider.text?.(slider.value) ?? (fraction ? `${Math.round(slider.value * 100)}%` : undefined);
     this.describe(id, rect, { role: 'slider', label: '', value: slider.value, min: slider.min, max: slider.max, step: slider.step ?? undefined, valueText });
-    if (r.pressed && r.pointer) slider.press(r.pointer.x);
+    if (r.pressed) slider.press(this.ctx.pressOrigin().x);
     if (r.held && r.pointer) slider.drag(r.pointer.x);
     if (r.released) slider.release();
     if (r.focused) {
