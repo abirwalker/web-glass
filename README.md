@@ -17,7 +17,7 @@ It supports real-time refraction, blur, spring animations and interactive contro
 npm install @abirwalker/web-glass
 ```
 
-Import controls from the package entry point in a browser project that supports ES modules.
+The [npm package](https://www.npmjs.com/package/@abirwalker/web-glass) includes TypeScript declarations. Import the controls you need in a browser project with WebGPU support.
 
 ```ts
 import { Button, Context, Renderer, Ui } from '@abirwalker/web-glass';
@@ -29,7 +29,7 @@ See [the demo source](https://github.com/abirwalker/web-glass/blob/main/demo/gla
 
 To run the demo locally, use Node.js 22.18 or later and a browser with WebGPU enabled, such as Chrome or Edge.
 
-From the repository root, install the dependencies and start the demo server.
+Clone the repository, install the dependencies and start the demo server.
 
 ```sh
 git clone https://github.com/abirwalker/web-glass.git
