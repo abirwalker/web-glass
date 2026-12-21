@@ -10,6 +10,7 @@ export { Spring, Spring2d, SpringRect, Tuning, tuning } from './animation.ts';
 export { NavList, type NavItem } from './widgets/list.ts';
 export { Collapsing } from './widgets/collapsing.ts';
 export { FloatingWindow, WINDOW_BAR, type FloatingWindowOptions } from './widgets/window.ts';
+export { Panel, type PanelOptions } from './widgets/panel.ts';
 export { ColorPicker } from './widgets/color-picker.ts';
 export { Color } from './color.ts';
 export { lerp, Rect, rect, smoothstep, Vec2, vec2 } from './geometry.ts';

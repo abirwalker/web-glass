@@ -494,7 +494,7 @@ export class Context {
     this.prevModal = modal;
     if (this.queued.length) this.repaint = true;
     const shown = [...this.layers.keys()].filter(i => this.layers[i]!.used === this.frameNo);
-    shown.sort((a, b) => this.compareLayers(a, b) || a - b);
+    shown.sort((a, b) => this.compareLayers(a, b));
     this.paint.order(shown);
     if (this.accessHost) {
       // Read in the order they are seen: a layer in front, such as a menu, after what is under it.
@@ -877,7 +877,8 @@ export class Context {
   private compareLayers(a: number, b: number): number {
     const la = this.layers[a]!;
     const lb = this.layers[b]!;
-    return la.order - lb.order || la.z - lb.z;
+    // Unraised layers can tie. Hit testing must break that tie just as painting does.
+    return la.order - lb.order || la.z - lb.z || a - b;
   }
 
   private resolveContextTargetAt(
