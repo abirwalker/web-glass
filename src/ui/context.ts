@@ -15,6 +15,7 @@ import { Rect, Vec2, vec2 } from '../geometry.ts';
 import { PaintList } from '../gpu/paint-list.ts';
 import type { GlyphSource } from '../gpu/text.ts';
 import { Theme } from '../theme.ts';
+import { DragState } from '../widgets/drag-drop.ts';
 
 /** What a control responds to. `click` and `drag` click on a release over it; `press` on the press itself. */
 export type Sense = 'hover' | 'click' | 'press' | 'drag';
@@ -135,7 +136,9 @@ export class Context {
   readonly paint = new PaintList();
   /** Adapts glass to what is behind it. Feed it the renderer's measurements before {@link Context.begin}. */
   readonly adapter = new Adapter();
-  cursor: 'ew-resize' | null = null;
+  cursor: 'ew-resize' | 'grab' | 'grabbing' | null = null;
+  /** @internal */
+  readonly dragDrop = new DragState();
   /** Where text fields type. Set by {@link listen}; without one, they show their text but take none. */
   textHost: TextHost | null = null;
   /** Where screen readers read the controls. Set by {@link listen}; without one, controls describe nothing. */
@@ -351,6 +354,14 @@ export class Context {
       const pressed = fingerScroll ? scroll : control ?? scroll;
       if (this.pressedNow && pressed) this.layers[pressed.layer]!.z = ++this.zTop;
     }
+    if (this.dragDrop.registered) {
+      const over = release ?? p;
+      const hit = over && this.active !== null ? this.hitAt(over) : null;
+      const blocked = (layer: number) => !this.isTopModal(layer) ||
+        (hit?.control !== undefined && this.compareLayers(hit.control.layer, layer) > 0) ||
+        (hit?.scroll !== undefined && this.compareLayers(hit.scroll.layer, layer) > 0);
+      if (this.dragDrop.begin(this, this.active, release, blocked, (a, b) => this.compareLayers(a, b))) this.active = null;
+    }
     if (this.pressedNow) {
       this.focusByKey = false;
       if (this.hovered !== this.focus) this.focus = null;
@@ -375,6 +386,7 @@ export class Context {
         }
       }
     }
+    if (this.dragDrop.dragging) this.touchHold = null;
     if (this.touchHold) {
       if (!this.down || !this.touch || !this.pointerAt) {
         this.touchHold = null;
@@ -465,6 +477,7 @@ export class Context {
 
   /** Ends the frame, and puts what was drawn in layer order. */
   end() {
+    this.dragDrop.end(this);
     if (this.editing && !this.editing.seen) {
       this.editing = null;
       this.textHost?.stop();
@@ -647,6 +660,11 @@ export class Context {
     if (this.frameModal === null || this.compareLayers(layer, this.frameModal) > 0) this.frameModal = layer;
   }
 
+  /** @internal */
+  get isInert() {
+    return this.inert;
+  }
+
   /** Runs `f` with everything it draws painted normally, but ignored by input, Tab and screen readers. */
   withInert<R>(f: () => R): R {
     const old = this.inert;
@@ -660,6 +678,7 @@ export class Context {
 
   /** Drops hits, Tab stops and screen reader nodes added on `layer` this frame, when a modal just closed. */
   clearLayer(layer: number) {
+    this.dragDrop.clearLayer(layer);
     this.hits = this.hits.filter(h => h.layer !== layer);
     this.contextTargets = this.contextTargets.filter(t => t.layer !== layer);
     this.focusItems = this.focusItems.filter(f => f.layer !== layer);
@@ -995,6 +1014,7 @@ export class Context {
           this.contextKeyPressed = true;
           break;
         case 'cancel':
+          this.dragDrop.cancel();
           // Lets go of what was held without a click: nothing is under a pointer that is gone.
           this.down = false;
           this.active = null;
@@ -1019,6 +1039,8 @@ export class Context {
           this.keys.push({ key: 'Tab', shift: e.back });
           break;
         case 'leave':
+          if (this.dragDrop.dragging) this.active = null;
+          this.dragDrop.cancel();
           this.focus = null;
           this.focusByKey = false;
       }

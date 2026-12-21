@@ -301,20 +301,20 @@ function panelContent(ui: Ui) {
   if (ui.link('rust-glass on GitHub')) open('https://github.com/MasterKPG/rust-glass', '_blank', 'noopener');
 }
 
-const library = new NavList([
-  { icon: 'Pencil', label: 'Notes' },
-  { icon: 'Grid', label: 'Icons' },
-  { icon: 'Photo', label: 'Photo' },
-]);
+const notesView = { icon: 'Pencil', label: 'Notes' } as const;
+const iconsView = { icon: 'Grid', label: 'Icons' } as const;
+const library = new NavList([notesView, iconsView, { icon: 'Photo', label: 'Photo' }]);
+library.reorderable = true;
 
 function textContent(ui: Ui) {
   ui.name('Library').navList(library);
   ui.space(8);
-  if (library.selected === 0) {
+  const view = library.items[library.selected];
+  if (view === notesView) {
     ui.name('Note height').stepper(noteLines);
     note.maxLines = noteLines.value;
     ui.textArea(note);
-  } else if (library.selected === 1) {
+  } else if (view === iconsView) {
     iconContent(ui);
   } else {
     photoContent(ui);
@@ -482,6 +482,9 @@ function frame(now: number) {
     win.secondary('1 to 6: choose a backdrop');
     win.secondary('M: pause or play the backdrop');
     win.secondary('Shift + wheel: scroll sideways');
+    win.secondary('Drag a grip to reorder the library.');
+    win.secondary('On a grip: Shift + ↑ or ↓ to move.');
+    win.secondary('Esc: cancel a drag');
     win.secondary('Double click this bar to fold the window.');
   });
 

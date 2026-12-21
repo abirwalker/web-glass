@@ -20,6 +20,7 @@ import type { ColorPicker } from '../widgets/color-picker.ts';
 import { applyPress } from '../widgets/press.ts';
 import type { NavList } from '../widgets/list.ts';
 import type { Panel } from '../widgets/panel.ts';
+import type { DragGroup, DragItem, ReorderMove } from '../widgets/drag-drop.ts';
 import type { Collapsing } from '../widgets/collapsing.ts';
 import { WINDOW_BAR, type FloatingWindow } from '../widgets/window.ts';
 import type { Alert } from '../widgets/alert.ts';
@@ -984,7 +985,50 @@ export class Ui {
     return before !== value;
   }
 
-  /** Selects on press. The whole list takes one place in the Tab order. */
+  /** Registers a drag handle over an existing rectangle. Space or Enter picks it up by keyboard. */
+  dragSource<T>(group: DragGroup<T>, rect: Rect, item: DragItem<T>, handle = rect): boolean {
+    return this.ctx.dragDrop.source(this, group, this.nextId(), rect, item, handle);
+  }
+
+  /** Returns the item once, on release or keyboard activation of this destination. */
+  dropZone<T>(group: DragGroup<T>, rect: Rect, label: string): DragItem<T> | null {
+    return this.ctx.dragDrop.zone(this, group, this.nextId(), rect, label);
+  }
+
+  /** Adds trailing grips to rows with unique values. Apply the returned move after drawing the list. */
+  reorder<T>(group: DragGroup<T>, rows: readonly (DragItem<T> & { rect: Rect })[]): ReorderMove | null {
+    const ctx = this.ctx;
+    const grips: string[] = [];
+    let move: ReorderMove | null = null;
+    for (const [to, row] of rows.entries()) {
+      const { rect } = row;
+      const handle = new Rect(vec2(Math.max(rect.min.x, rect.max.x - 40), rect.min.y), rect.max);
+      const picked = this.dragSource(group, rect, row, handle);
+      const grip = this.lastResponse()!;
+      grips.push(grip.id);
+      if (grip.focused && !picked) {
+        const up = ctx.takeKeyPress('ArrowUp');
+        const down = ctx.takeKeyPress('ArrowDown');
+        if (up?.shift && to > 0) move = { from: to, to: to - 1 };
+        if (down?.shift && to + 1 < rows.length) move = { from: to, to: to + 1 };
+      }
+      const ink = picked || grip.hovered ? ctx.theme.accent : this.surface.secondaryColor();
+      const center = handle.center();
+      for (const dy of [-4, 0, 4]) ctx.paint.line(center.add(vec2(-7, dy)), center.add(vec2(7, dy)), 1.6, ink);
+      const dropped = this.dropZone(group, rect, row.label);
+      if (dropped) {
+        const from = rows.findIndex(item => Object.is(item.value, dropped.value));
+        if (from >= 0 && from !== to) move = { from, to };
+      }
+    }
+    if (move) {
+      if (ctx.isFocusByKey()) ctx.setFocus(grips[move.to]!, true);
+      ctx.requestRepaint();
+    }
+    return move;
+  }
+
+  /** Selects on press. With `reorderable` set, Tab also reaches each row's grip. */
   navList(list: NavList): boolean {
     const ctx = this.ctx;
     ctx.claim(list, 'NavList');
@@ -1019,10 +1063,22 @@ export class Ui {
       p.icon(vec2(rect.min.x + 22, cy), 18, icon, ink.lerp(accent, on));
       if (p.glyphs) {
         const text = p.glyphs.layout(label, { size: ctx.theme.bodySize, weight: active ? 600 : 500 });
+        const clip = p.clip;
+        if (list.reorderable) p.clip = clip.intersect(new Rect(rect.min, rect.max.sub(vec2(40, 0))));
         p.text(vec2(rect.min.x + 42, cy - text.height / 2), text, ink);
+        p.clip = clip;
       }
     });
     this.focusRing(id, selected, Corner.CAPSULE);
+    if (list.reorderable) {
+      const handles = new Ui(ctx, box, `${id}/moves`, this.surface);
+      handles.clip = this.clip;
+      const move = handles.reorder(list.moves, rows.map(({ rect }, i) => {
+        const item = list.items[i]!;
+        return { ...item, value: item, rect };
+      }));
+      if (move) list.move(move);
+    }
     if (f.moving || before !== list.selected) ctx.requestRepaint();
     return before !== list.selected;
   }
