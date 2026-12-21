@@ -6,18 +6,34 @@ It supports real-time refraction, blur, spring animations and interactive contro
 
 <p align="center">
   <picture>
-    <source media="(prefers-reduced-motion: reduce)" srcset="docs/components-dark.webp">
-    <img src="docs/widgets-animated.webp" width="780" alt="Dark glass controls including a slider, switches, a stepper, color swatches and circular gauges">
+    <source media="(prefers-reduced-motion: reduce)" srcset="https://raw.githubusercontent.com/abirwalker/web-glass/main/docs/components-dark.webp">
+    <img src="https://raw.githubusercontent.com/abirwalker/web-glass/main/docs/widgets-animated.webp" width="780" alt="Dark glass controls including a slider, switches, a stepper, color swatches and circular gauges">
   </picture>
 </p>
 
+## Install
+
+```sh
+npm install web-glass
+```
+
+Import controls from the package entry point in a browser project that supports ES modules.
+
+```ts
+import { Button, Context, Renderer, Ui } from 'web-glass';
+```
+
+See [the demo source](https://github.com/abirwalker/web-glass/blob/main/demo/glass.ts) for a complete example of how to set up a canvas, handle input and draw each frame.
+
 ## Run the demo
 
-The npm package is still in development. To run the demo locally, use Node.js 22.18 or later and a browser with WebGPU enabled, such as Chrome or Edge.
+To run the demo locally, use Node.js 22.18 or later and a browser with WebGPU enabled, such as Chrome or Edge.
 
 From the repository root, install the dependencies and start the demo server.
 
 ```sh
+git clone https://github.com/abirwalker/web-glass.git
+cd web-glass
 npm install
 npm run demo
 ```
@@ -30,7 +46,7 @@ Open [the demo](http://127.0.0.1:5180/) and select **Stripes**. Grab an empty pa
 
 ## Contributing
 
-See the [contributing guide](CONTRIBUTING.md) for how the widgets and renderer work and how to run the tests.
+See the [contributing guide](https://github.com/abirwalker/web-glass/blob/main/CONTRIBUTING.md) for how the widgets and renderer work and how to run the tests.
 
 ## Credits
 
@@ -40,4 +56,4 @@ The demo's photo is "Orange clouds over mountains" by Nitish Meena, from [Wikime
 
 ## License
 
-MIT or Apache 2.0, at your option, the same as rust-glass. See [LICENSE-MIT](LICENSE-MIT) and [LICENSE-APACHE](LICENSE-APACHE).
+MIT or Apache 2.0, at your option, the same as rust-glass. See [LICENSE-MIT](https://github.com/abirwalker/web-glass/blob/main/LICENSE-MIT) and [LICENSE-APACHE](https://github.com/abirwalker/web-glass/blob/main/LICENSE-APACHE).
