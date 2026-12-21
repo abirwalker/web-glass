@@ -3,8 +3,8 @@
 // tooltips, a tab bar whose selection flows like a drop, a clear circle and two drops that fuse.
 // The Photo backdrop is a picture the library draws itself, under the glass.
 import {
-  Alert, Button, ButtonGroup, Checkbox, Collapsing, Color, ColorPicker, Context, ContextMenu, Corner, DragValue, FloatingWindow, Glass, glassShape, ICONS, listen, Material, NavList, newKey, Picture, Popup, RadioGroup, Rect, rect,
-  Renderer, runFrames, ScrollArea, Segmented, Select, Sheet, Slider, SplitButton, SpringRect, Stepper, Surface, Switch, TabBar, TextArea, TextField, Theme, Toast, Tuning, Ui, Vec2, vec2,
+  Alert, Button, ButtonGroup, Checkbox, Collapsing, Color, ColorPicker, Context, ContextMenu, Corner, DragValue, FloatingWindow, Glass, glassShape, ICONS, listen, Material, NavList, Panel, Picture, Popup, RadioGroup, Rect, rect,
+  Renderer, runFrames, ScrollArea, Segmented, Select, Sheet, Slider, SplitButton, SpringRect, Stepper, Switch, TabBar, TextArea, TextField, Theme, Toast, Tuning, Ui, Vec2, vec2,
   type Icon, type ScrollOptions,
 } from '../src/index.ts';
 
@@ -169,23 +169,23 @@ function drawBackdrop(t: number) {
 // A panel follows a drag on a spring, so it moves like rust-glass's windows. Each is a layer of
 // its own: a press brings it to the front, where it refracts the one behind.
 const PANEL_CORNER = 28;
-interface Panel {
+interface DemoPanel {
   readonly name: string;
-  readonly title: string;
+  readonly glass: Panel;
   home: Rect;
   readonly spring: SpringRect;
   target: Rect;
   grab: Vec2;
-  readonly key: number;
   // Its content scrolls under its edges, fading out there.
   readonly scroll: ScrollArea;
   readonly menu: ContextMenu;
   readonly content: (ui: Ui, scroll: ScrollArea) => void;
 }
-function makePanel(name: string, title: string, home: Rect, content: (ui: Ui, scroll: ScrollArea) => void, scrollOptions: ScrollOptions = {}): Panel {
+function makePanel(name: string, title: string, home: Rect, content: (ui: Ui, scroll: ScrollArea) => void, scrollOptions: ScrollOptions = {}): DemoPanel {
+  const glass = new Panel(home, { padding: 0, order: 'window' });
   const scroll = new ScrollArea({ fade: 18, padding: { x: 24, y: 20 }, corner: PANEL_CORNER, ...scrollOptions });
   const menu = new ContextMenu({ width: 220, label: `${title} panel actions` });
-  return { name, title, home, spring: new SpringRect(home), target: home, grab: Vec2.ZERO, key: newKey(), scroll, menu, content };
+  return { name, glass, home, spring: new SpringRect(home), target: home, grab: Vec2.ZERO, scroll, menu, content };
 }
 
 // One of each kind over the backdrop, each with a real action.
@@ -375,20 +375,17 @@ const panels = [
 
 // A panel lies over the content and refracts everything it is dragged over. It is registered
 // before its controls, so they take the pointer and it drags from any spot between them.
-function drawPanel(panel: Panel, dt: number) {
-  const layer = ctx.layer(panel.name, 'window');
-  ctx.withLayer(layer, () => {
-    if (panel.spring.step(panel.target, Tuning.SMOOTH, Tuning.SMOOTH, dt)) ctx.requestRepaint();
-    const box = panel.spring.rect();
-    const drag = ctx.interact(panel.name, box, 'drag');
+function drawPanel(ui: Ui, panel: DemoPanel, dt: number) {
+  if (panel.spring.step(panel.target, Tuning.SMOOTH, Tuning.SMOOTH, dt)) ctx.requestRepaint();
+  panel.glass.rect = panel.spring.rect();
+  panel.glass.corner = PANEL_CORNERS[panelCorners.selected]!;
+  panel.glass.material = PANELS[panelKind.selected]!;
+  ui.panel(panel.glass, panelUi => {
+    const layer = ctx.paint.layer;
+    const drag = panelUi.interact(panel.name, panelUi.maxRect, 'drag');
     // From where the press began, which the pointer may have left within the same frame.
     if (drag.pressed) panel.grab = ctx.pressOrigin().sub(panel.target.min);
     if (drag.held && drag.pointer) panel.target = Rect.fromMinSize(drag.pointer.sub(panel.grab), panel.target.size());
-    // It keeps its light look, as its controls are drawn for light glass, but deepens its shadow over busy content.
-    const glass = Glass.of(box, PANEL_CORNERS[panelCorners.selected]!, PANELS[panelKind.selected]!);
-    ctx.adapter.prepare(panel.key, glass, false);
-    ctx.paint.addGlass(glass);
-    const panelUi = new Ui(ctx, box, panel.name, Surface.glass(0));
     panel.content(panelUi, panel.scroll);
     panelUi.contextMenu(panel.menu, drag, menu => {
       if (menu.menuItem('Bring to front', { icon: 'Layers' })) ctx.raiseLayer(layer);
@@ -441,7 +438,10 @@ function frame(now: number) {
   const compact = width < 750;
   const presetsY = height - 80;
   const toolbarY = stacked ? presetsY - 58 : presetsY;
-  if (ui.tabBar(sceneTabs, vec2(width / 2, tabPlace.selected === 0 ? 52 : toolbarY - 66))) scenes.value = sceneTabs.selected + 1;
+  const tabY = tabPlace.selected === 0 ? 52 : toolbarY - 66;
+  ui.region('backdrops', rect(0, tabY - 52, width, 104), tabs => {
+    if (tabs.tabBar(sceneTabs, tabs.maxRect.center())) scenes.value = sceneTabs.selected + 1;
+  });
   const motionLabel = animate.on ? 'Pause' : 'Play';
   pause.icon = motionLabel;
   pause.label = width < 500 ? '' : motionLabel;
@@ -494,7 +494,7 @@ function frame(now: number) {
     glassShape(Rect.fromCenterSize(orbit, vec2(60, 60)), Corner.CAPSULE),
   ], Material.REGULAR).withFuse(28));
 
-  for (const panel of panels) drawPanel(panel, dt);
+  for (const panel of panels) drawPanel(ui, panel, dt);
   ui.sheet(demoSheet, s => {
     s.strong('Placement');
     if (s.name('Placement').segmented(sheetPlacement)) demoSheet.placement = sheetPlacement.selected === 0 ? 'center' : 'bottom';
