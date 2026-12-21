@@ -1,55 +1,36 @@
 # web-glass
 
-Liquid Glass UI for the web, rendered in real time on WebGPU.
+A TypeScript library for building Liquid Glass interfaces on the web with WebGPU.
 
-Panels, buttons, sliders, switches and tab bars made of glass that refracts the page behind it, swells under your finger, and turns light or dark as the backdrop changes. You write the UI as plain code that runs every frame, and each widget keeps its own state.
+It supports real-time refraction, blur, spring animations and interactive controls. No runtime dependencies.
 
-Work in progress. It builds as an npm package, but it isn't published yet.
+<p align="center">
+  <picture>
+    <source media="(prefers-reduced-motion: reduce)" srcset="docs/components-dark.webp">
+    <img src="docs/widgets-animated.webp" width="780" alt="Dark glass controls including a slider, switches, a stepper, color swatches and circular gauges">
+  </picture>
+</p>
 
-## What works
+## Run the demo
 
-- Three glass materials, regular, clear and thick, and glass that refracts other glass
-- Shapes, text, icons and masks drawn on the GPU between the glass
-- Button, slider, switch, segmented control, tab bar, and a scroll area that glides and rubber-bands like iOS
-- Checkbox, radio buttons, button group, progress bar, gauge, spinner and link
-- A select dropdown, a stepper, and a color picker
-- A text field, and a text area that wraps its lines and grows. Both type through the browser, so the IME, copy and paste and undo work as usual
-- Pictures, drawn under the glass or inside it
-- Menus that grow out of their button, popups and tooltips
-- Modal sheets, alerts and toasts
-- Layers, so windows, popups and sheets stack and take input in the right order
-- Keyboard use with Tab, Enter, Space, Escape and the arrow keys. Tab moves into the canvas and back out to the page
-- Screen readers: each control is mirrored as an invisible HTML element over the canvas
-- Frames are drawn only while something changes, so a still page uses no GPU time
+The npm package is still in development. To run the demo locally, use Node.js 22.18 or later and a browser with WebGPU enabled, such as Chrome or Edge.
 
-## Try the demo
-
-Needs Node 22.18 or later, which runs TypeScript directly, and a browser with WebGPU (Chrome or Edge).
+From the repository root, install the dependencies and start the demo server.
 
 ```sh
 npm install
 npm run demo
 ```
 
-Then open http://127.0.0.1:5180/.
+Open [the demo](http://127.0.0.1:5180/) and select **Stripes**. Grab an empty part of a panel and drag it across the stripes. The lines bend at the edges and blur toward the center.
 
-## WebGPU screenshot tests
+- **Compare materials.** Below the **Glass tint** slider, scroll to **Panel** and switch between **Thick**, **Regular** and **Clear**.
+- **Scroll through 100,000 rows.** The list draws only the rows in view and a few just outside it.
+- **Try the keyboard.** Press **Tab** to focus a slider, then use the arrow keys to adjust it.
 
-After installing dependencies, install Chromium's headless shell and run the tests:
+## Contributing
 
-```sh
-npx playwright install chromium --only-shell
-npm run test:visual
-```
-
-Playwright starts a local server on port 5197 (override with `VISUAL_TEST_PORT`).
-Chromium uses SwiftShader to render three glass materials and a switch at frames
-0, 4 and 60 of a 60 Hz animation. A separate scene checks gauges and an
-indeterminate spinner. CI runs on Windows.
-
-Inspect failures in `test-results/visual/` or the `webgpu-diffs` CI artifact.
-For an intentional rendering change, run `npm run test:visual -- --update-snapshots=changed`
-and review the PNG changes in `visual/baselines/` before committing.
+See the [contributing guide](CONTRIBUTING.md) for how the widgets and renderer work and how to run the tests.
 
 ## Credits
 
