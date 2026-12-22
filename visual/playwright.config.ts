@@ -9,6 +9,7 @@ export default defineConfig({
     command: `node scripts/serve.ts ${port}`,
     url: `${baseURL}/visual/scene.html`,
   },
+  projects: [{ name: 'webgpu', testIgnore: 'webgl.spec.ts' }, { name: 'webgl2' }],
   workers: 1,
   outputDir: '../test-results/visual',
   updateSnapshots: 'none',

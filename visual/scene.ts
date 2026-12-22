@@ -1,4 +1,4 @@
-import { Context, Corner, Glass, Material, Renderer, Switch, Theme, Ui, listen, rect, vec2 } from '../src/index.ts';
+import { Context, Corner, Glass, Material, createRenderer, Switch, Theme, Ui, listen, rect, vec2 } from '../src/index.ts';
 
 const canvas = document.querySelector('canvas')!;
 const { width, height } = canvas;
@@ -12,13 +12,16 @@ for (let x = 0; x < width; x += 24) {
   brush.fillRect(x, 0, 24, height);
 }
 
-const renderer = await Renderer.create(canvas);
-const { device } = renderer;
-if (device.adapterInfo.architecture !== 'swiftshader') {
-  throw new Error(`Expected SwiftShader, got ${device.adapterInfo.architecture}`);
+const backend = new URLSearchParams(location.search).get('backend');
+const renderer = await createRenderer(canvas, backend === 'webgl2' ? 'webgl2' : 'webgpu');
+if ('device' in renderer) {
+  const { device } = renderer;
+  if (device.adapterInfo.architecture !== 'swiftshader') {
+    throw new Error(`Expected SwiftShader, got ${device.adapterInfo.architecture}`);
+  }
+  device.addEventListener('uncapturederror', event => console.error(event.error.message));
+  void device.lost.then(info => console.error(`WebGPU device lost: ${info.message}`));
 }
-device.addEventListener('uncapturederror', event => console.error(event.error.message));
-void device.lost.then(info => console.error(`WebGPU device lost: ${info.message}`));
 const ctx = new Context(new Theme());
 ctx.glyphs = renderer.text;
 const toggle = new Switch(false, { scale: 2 });
@@ -55,6 +58,7 @@ export async function draw(scene: Scene, targetFrame: number) {
     ctx.end();
     if (frame === targetFrame) renderer.render(backdrop, ctx.paint, { ppp: 1 });
   }
-  await device.queue.onSubmittedWorkDone();
+  if ('device' in renderer) await renderer.device.queue.onSubmittedWorkDone();
+  else if (canvas.getContext('webgl2')!.getError()) throw new Error('WebGL rendering failed');
   return toggle.on;
 }

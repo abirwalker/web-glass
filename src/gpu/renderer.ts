@@ -16,6 +16,7 @@
  */
 import { GLASS_WORDS, SHAPE_WORDS } from './glass-list.ts';
 import { MASK_WORDS, SHAPE_INST_WORDS, type PaintList } from './paint-list.ts';
+import { reorder } from './records.ts';
 import { plan, type Plan } from './plan.ts';
 import { BLUR_WGSL, COMMON_WGSL, GLASS_WGSL, SHAPE_WGSL, STATS_WGSL } from './shaders.ts';
 import type { Stat } from '../adapt.ts';
@@ -78,13 +79,6 @@ class Storage {
   }
 }
 
-// Copies the records listed in `order` from `all` into `into`, grown as needed, and returns the filled part.
-function reorder(all: Float32Array, order: readonly number[], words: number, into: { data: Float32Array }): Float32Array {
-  if (into.data.length < order.length * words) into.data = new Float32Array(order.length * words * 2);
-  order.forEach((index, at) => into.data.set(all.subarray(index * words, (index + 1) * words), at * words));
-  return into.data.subarray(0, order.length * words);
-}
-
 export class Renderer {
   /** The GPU device, for listening to its errors and loss. */
   readonly device: GPUDevice;
@@ -142,7 +136,10 @@ export class Renderer {
     if (!adapter) throw new Error('WebGPU found no GPU to use.');
     const device = await adapter.requestDevice();
     const context = canvas.getContext('webgpu') as GPUCanvasContext | null;
-    if (!context) throw new Error('The canvas has no WebGPU context.');
+    if (!context) {
+      device.destroy();
+      throw new Error('The canvas has no WebGPU context.');
+    }
     return new Renderer(device, context);
   }
 

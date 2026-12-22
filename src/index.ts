@@ -14,6 +14,7 @@ export { Panel, type PanelOptions } from './widgets/panel.ts';
 export { ColorPicker } from './widgets/color-picker.ts';
 export { Color } from './color.ts';
 export { lerp, Rect, rect, smoothstep, Vec2, vec2 } from './geometry.ts';
+export { WebGLRenderer, createRenderer } from './gpu/webgl.ts';
 export { Renderer, type Backdrop, type FrameOptions } from './gpu/renderer.ts';
 export type { GlyphSource, TextLayout, TextStyle } from './gpu/text.ts';
 export { ICONS, type Icon } from './icon.ts';

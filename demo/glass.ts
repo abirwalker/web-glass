@@ -1,10 +1,10 @@
-// Glass on WebGPU over a moving 2D canvas backdrop: three glass panels to drag, one of controls
+// Glass over a moving 2D canvas backdrop: three glass panels to drag, one of controls
 // whose thumbs lift into lenses, one of text to type and one of virtual rows, a row of glass buttons with a menu and
 // tooltips, a tab bar whose selection flows like a drop, a clear circle and two drops that fuse.
 // The Photo backdrop is a picture the library draws itself, under the glass.
 import {
   Alert, Button, ButtonGroup, Checkbox, Collapsing, Color, ColorPicker, Context, ContextMenu, Corner, DragValue, FloatingWindow, Glass, glassShape, ICONS, listen, Material, NavList, Panel as GlassPanel, Picture, Popup, RadioGroup, Rect, rect,
-  Renderer, runFrames, ScrollArea, Segmented, Select, Sheet, Slider, SplitButton, SpringRect, Stepper, Switch, TabBar, TextArea, TextField, Theme, Toast, Tuning, Ui, Vec2, vec2,
+  createRenderer, runFrames, ScrollArea, Segmented, Select, Sheet, Slider, SplitButton, SpringRect, Stepper, Switch, TabBar, TextArea, TextField, Theme, Toast, Tuning, Ui, Vec2, vec2,
   type Icon,
 } from '../src/index.ts';
 import type { ScrollOptions } from '../src/index.ts';
@@ -19,14 +19,15 @@ function fail(message: string) {
   box.style.display = 'grid';
 }
 
-let renderer: Renderer;
+let renderer: Awaited<ReturnType<typeof createRenderer>>;
 try {
-  renderer = await Renderer.create(canvas);
+  const backend = new URLSearchParams(location.search).get('backend');
+  renderer = await createRenderer(canvas, backend === 'webgl2' || backend === 'webgpu' ? backend : 'auto');
 } catch (error) {
-  fail(`${(error as Error).message} The glass demo needs Chrome or Edge with WebGPU.`);
+  fail(`${(error as Error).message} The demo needs WebGPU or WebGL2.`);
   throw error;
 }
-renderer.device.addEventListener('uncapturederror', event => {
+if ('device' in renderer) renderer.device.addEventListener('uncapturederror', event => {
   const { error } = event as GPUUncapturedErrorEvent;
   console.error(error.message);
   fail(`WebGPU error: ${error.message}`);
