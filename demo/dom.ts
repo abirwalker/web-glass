@@ -72,4 +72,5 @@ async function setup() {
 select.onchange = enabled.onchange = setup;
 new ResizeObserver(draw).observe(container);
 draw();
+document.querySelector('main')!.inert = false;
 await setup();
