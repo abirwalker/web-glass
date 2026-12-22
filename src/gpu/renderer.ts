@@ -130,7 +130,7 @@ export class Renderer {
   onMeasured: (() => void) | null = null;
 
   /** Asks the browser for a GPU and sets up `canvas` for it. Throws where WebGPU is missing. */
-  static async create(canvas: HTMLCanvasElement): Promise<Renderer> {
+  static async create(canvas: HTMLCanvasElement, overlay = false): Promise<Renderer> {
     if (!navigator.gpu) throw new Error('This browser has no WebGPU.');
     const adapter = await navigator.gpu.requestAdapter();
     if (!adapter) throw new Error('WebGPU found no GPU to use.');
@@ -140,14 +140,17 @@ export class Renderer {
       device.destroy();
       throw new Error('The canvas has no WebGPU context.');
     }
-    return new Renderer(device, context);
+    return new Renderer(device, context, overlay);
   }
 
-  constructor(device: GPUDevice, context: GPUCanvasContext) {
+  private readonly overlay: boolean;
+
+  constructor(device: GPUDevice, context: GPUCanvasContext, overlay = false) {
+    this.overlay = overlay;
     this.device = device;
     this.context = context;
     const format = navigator.gpu.getPreferredCanvasFormat();
-    context.configure({ device, format, alphaMode: 'opaque' });
+    context.configure({ device, format, alphaMode: overlay ? 'premultiplied' : 'opaque' });
 
     this.sampler = device.createSampler({
       magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear', addressModeU: 'clamp-to-edge', addressModeV: 'clamp-to-edge',
@@ -197,7 +200,7 @@ export class Renderer {
     this.presentPipeline = device.createRenderPipeline({
       label: 'present', layout: blurLayout,
       vertex: { module: blur, entryPoint: 'vs' },
-      fragment: { module: blur, entryPoint: 'present', targets: [{ format }] },
+      fragment: { module: blur, entryPoint: overlay ? 'overlay' : 'present', targets: [{ format }] },
     });
     // Both shaders write premultiplied color.
     const over: GPUBlendComponent = { srcFactor: 'one', dstFactor: 'one-minus-src-alpha', operation: 'add' };
@@ -283,7 +286,13 @@ export class Renderer {
     const pictureGroups = paint.pictures().map(picture => this.picture(picture, encoder));
     const frame = { texture: this.frameTexture! };
     const level0 = { texture: scene, mipLevel: 0 };
-    encoder.copyTextureToTexture(level0, frame, [width, height]);
+    if (this.overlay) {
+      encoder.beginRenderPass({ colorAttachments: [{
+        view: this.frameView!, loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 0],
+      }] }).end();
+    } else {
+      encoder.copyTextureToTexture(level0, frame, [width, height]);
+    }
     // Whether the scene still matches the frame, and whether its blur chain is built.
     let synced = true;
     let blurred = false;
@@ -323,10 +332,11 @@ export class Renderer {
         draw.draw(4, run.count, 0, run.start);
       }
       draw.end();
-      synced = false;
+      // DOM glass samples the supplied backdrop, never the transparent output.
+      synced = this.overlay;
     }
     const present = encoder.beginRenderPass({
-      colorAttachments: [{ view: this.context.getCurrentTexture().createView(), loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 1] }],
+      colorAttachments: [{ view: this.context.getCurrentTexture().createView(), loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, this.overlay ? 0 : 1] }],
     });
     present.setPipeline(this.presentPipeline);
     present.setBindGroup(0, this.frameGroup!);

@@ -47,6 +47,8 @@ try {
   assert.equal(entry.default, './lib/index.js', 'Unexpected JavaScript entry point');
   writeFileSync(join(consumer, 'test.ts'), `
 import { Button, Renderer } from '@abirwalker/web-glass';
+import { createGlassLayer, attachGlass } from '@abirwalker/web-glass/dom';
+if (typeof createGlassLayer !== 'function' || typeof attachGlass !== 'function') throw Error('Missing DOM exports');
 if (new Button('OK').label !== 'OK' || typeof Renderer.create !== 'function') throw Error('Invalid package exports');
 `);
   writeFileSync(join(consumer, 'tsconfig.json'), JSON.stringify({

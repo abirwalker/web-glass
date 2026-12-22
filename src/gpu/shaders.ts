@@ -696,6 +696,11 @@ fn fs(in: VOut) -> @location(0) vec4f {
 
 // Copy to the swapchain with a dither from 10 to 8 bits.
 @fragment
+fn overlay(in: VOut) -> @location(0) vec4f {
+    return textureLoad(src, vec2i(in.pos.xy), 0);
+}
+
+@fragment
 fn present(in: VOut) -> @location(0) vec4f {
     let p = in.pos.xy;
     let c = textureLoad(src, vec2i(p), 0).rgb;
