@@ -120,8 +120,11 @@ export class WebGLRenderer {
   private timer?: ReturnType<typeof setTimeout>;
   private destroyed = false;
 
-  constructor(canvas: HTMLCanvasElement) {
-    const gl = canvas.getContext('webgl2', { alpha: false, antialias: false, depth: false });
+  private readonly overlay: boolean;
+
+  constructor(canvas: HTMLCanvasElement, overlay = false) {
+    this.overlay = overlay;
+    const gl = canvas.getContext('webgl2', { alpha: overlay, premultipliedAlpha: true, antialias: false, depth: false });
     if (!gl) throw new Error('Unable to create a WebGL2 context.');
     this.gl = gl;
     this.limit = gl.getParameter(gl.MAX_TEXTURE_SIZE);
@@ -130,7 +133,7 @@ export class WebGLRenderer {
     this.glass = program(gl, shaders.glassVertex, shaders.glassFragment);
     this.shape = program(gl, shaders.shapeVertex, shaders.shapeFragment);
     this.down = program(gl, shaders.screen, shaders.down);
-    this.present = program(gl, shaders.screen, shaders.present);
+    this.present = program(gl, shaders.screen, overlay ? shaders.overlay : shaders.present);
     this.stats = program(gl, shaders.screen, shaders.stats);
     this.target = gl.createFramebuffer();
     this.glasses = new Records(gl, units.glasses, GLASS_WORDS);
@@ -253,10 +256,11 @@ export class WebGLRenderer {
       gl.bindTexture(gl.TEXTURE_2D, this.frame);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
     }
-    gl.bindTexture(gl.TEXTURE_2D, this.frame);
+    const background = this.overlay ? this.scene : this.frame;
+    gl.bindTexture(gl.TEXTURE_2D, background);
     if (backdrop === null) {
       if (!this.captureTarget) throw new Error('Call capture before rendering a cached backdrop.');
-      this.attach(this.frame);
+      this.attach(background);
       gl.bindFramebuffer(gl.READ_FRAMEBUFFER, this.captureTarget);
       gl.blitFramebuffer(0, 0, this.captureWidth, this.captureHeight, 0, 0, width, height, gl.COLOR_BUFFER_BIT, gl.LINEAR);
       gl.bindFramebuffer(gl.READ_FRAMEBUFFER, this.target);
@@ -283,13 +287,14 @@ export class WebGLRenderer {
     gl.uniform1f(this.glass.ppp, options.ppp);
     gl.uniform1i(this.glass.maxLevel, this.levels - 1);
     this.attach(this.frame);
+    if (this.overlay) gl.clear(gl.COLOR_BUFFER_BIT);
     for (const pass of p.passes) {
       if (pass.hasGlass) {
         this.glassPasses++;
         gl.activeTexture(gl.TEXTURE0);
         gl.bindTexture(gl.TEXTURE_2D, this.scene);
-        gl.copyTexSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 0, 0, width, height);
-        this.blur(this.scene, width, height, this.levels);
+        if (!this.overlay) gl.copyTexSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 0, 0, width, height);
+        if (!this.overlay || this.glassPasses === 1) this.blur(this.scene, width, height, this.levels);
         if (probes.size && this.pending.length < 3) {
           const first = keys.length;
           const rects: number[] = [];
@@ -404,14 +409,14 @@ export class WebGLRenderer {
 }
 
 /** Prefer WebGPU, including on hosts that expose an adapter but cannot open a device. */
-export async function createRenderer(canvas: HTMLCanvasElement, backend: 'auto' | 'webgpu' | 'webgl2' = 'auto') {
-  if (backend === 'webgl2') return new WebGLRenderer(canvas);
-  if (backend === 'webgpu') return Renderer.create(canvas);
+export async function createRenderer(canvas: HTMLCanvasElement, backend: 'auto' | 'webgpu' | 'webgl2' = 'auto', overlay = false) {
+  if (backend === 'webgl2') return new WebGLRenderer(canvas, overlay);
+  if (backend === 'webgpu') return Renderer.create(canvas, overlay);
   try {
-    return await Renderer.create(canvas);
+    return await Renderer.create(canvas, overlay);
   } catch (gpuError) {
     try {
-      return new WebGLRenderer(canvas);
+      return new WebGLRenderer(canvas, overlay);
     } catch (glError) {
       throw new AggregateError([gpuError, glError], 'Could not initialize WebGPU or WebGL2.');
     }

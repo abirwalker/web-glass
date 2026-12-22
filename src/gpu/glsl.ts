@@ -704,6 +704,13 @@ void main() {
 }
 `;
 
+export const overlay = pass + `
+void main() {
+    vec2 p = vec2(gl_FragCoord.x, size.y - gl_FragCoord.y);
+    frag = texelFetch(backdrop, ivec2(p), 0);
+}
+`;
+
 export const present = pass + `
 void main() {
     vec2 p = vec2(gl_FragCoord.x, size.y - gl_FragCoord.y);
