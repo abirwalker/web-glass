@@ -1,7 +1,7 @@
 {
   "name": "@abirwalker/web-glass",
-  "version": "0.1.0",
-  "description": "A TypeScript library for building Liquid Glass interfaces on the web with WebGPU.",
+  "version": "0.2.0",
+  "description": "A TypeScript library for Liquid Glass interfaces on canvas and HTML controls with WebGPU and WebGL2.",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/abirwalker/web-glass.git"
@@ -12,6 +12,8 @@
   },
   "keywords": [
     "webgpu",
+    "webgl2",
+    "dom",
     "liquid-glass",
     "typescript",
     "ui",
