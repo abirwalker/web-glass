@@ -8,7 +8,7 @@ const test = base.extend({
     page.on('console', message => {
       if (message.type() === 'error') errors.push(message.text());
     });
-    await page.goto('/visual/scene.html');
+    await page.goto(`/visual/scene.html?backend=${test.info().project.name}`);
     await use(page);
     expect(errors).toEqual([]);
   },

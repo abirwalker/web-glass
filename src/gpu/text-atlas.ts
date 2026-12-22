@@ -99,6 +99,26 @@ export class TextAtlas implements GlyphSource {
     this.frame++;
   }
 
+  uploadWebGL(gl: WebGL2RenderingContext) {
+    this.frame++;
+    if (!this.dirty.length) return;
+    try {
+      for (const [x, y, w, h, pixels] of this.dirty) {
+        // Dark glyph pixels already contain premultiplied coverage.
+        gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, !pixels);
+        gl.pixelStorei(gl.UNPACK_SKIP_PIXELS, pixels ? 0 : x);
+        gl.pixelStorei(gl.UNPACK_SKIP_ROWS, pixels ? 0 : y);
+        if (pixels) gl.texSubImage2D(gl.TEXTURE_2D, 0, x, y, w, h, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+        else gl.texSubImage2D(gl.TEXTURE_2D, 0, x, y, w, h, gl.RGBA, gl.UNSIGNED_BYTE, this.canvas);
+      }
+    } finally {
+      gl.pixelStorei(gl.UNPACK_SKIP_PIXELS, 0);
+      gl.pixelStorei(gl.UNPACK_SKIP_ROWS, 0);
+      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+    }
+    this.dirty = [];
+  }
+
   icon(icon: Icon, px: number): AtlasEntry | null {
     const key = `i|${icon}|${px}`;
     const known = this.lookup(key);
