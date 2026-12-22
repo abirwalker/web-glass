@@ -45,9 +45,12 @@ function resize() {
 }
 addEventListener('resize', () => {
   resize();
-  const atHome = rowsPanel.target === rowsPanel.home;
-  rowsPanel.home = rowsHome();
-  rowsPanel.target = atHome ? rowsPanel.home : fitRows(rowsPanel.target);
+  const layout = panelHomes();
+  panels.forEach((panel, i) => {
+    const home = layout[i]!;
+    panel.target = panel.target === panel.home ? home : fitPanel(Rect.fromMinSize(panel.target.min, home.size()));
+    panel.home = home;
+  });
   loop.wake();
 });
 resize();
@@ -62,7 +65,8 @@ const SCENES = 6;
 // "Orange clouds over mountains" by Nitish Meena, CC0, from Wikimedia Commons. Relative to the built script in dist/demo.
 const photo = await Picture.load(new URL('../../demo/photo.jpg', import.meta.url).href).catch(() => null);
 const scenes = new Slider(1, { min: 1, max: SCENES, step: 1, text: v => `${v} of ${SCENES}` });
-const animate = new Switch(true);
+theme.reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const animate = new Switch(!theme.reduceMotion);
 const measureLabel = (label: string, size: number) => renderer.text.layout(label, { size, weight: 600 }).width;
 const PANELS = [Material.THICK, Material.REGULAR, Material.CLEAR];
 const SCENE_LIST: readonly { icon: Icon; label: string }[] = [
@@ -289,9 +293,11 @@ function panelContent(ui: Ui) {
       row.name('Time remaining until next backdrop').gauge(left / interval.value, label, { tint: theme.accent });
       row.vertical(row.availableWidth() - row.spacing, cycleDetails);
     });
-    more.space(8);
-    more.strong('Tab bar');
-    more.name('Tab bar').radios(tabPlace);
+    if (showTabs()) {
+      more.space(8);
+      more.strong('Tab bar');
+      more.name('Tab bar').radios(tabPlace);
+    }
     more.space(8);
     heading(more, 'Panel glass', 'Shift + wheel');
     more.scroll(glassTable, table => {
@@ -348,17 +354,41 @@ function iconContent(ui: Ui) {
   }
 }
 
-function fitRows(box: Rect) {
+function fitPanel(box: Rect) {
   const x = Math.max(0, Math.min(box.min.x, width - box.width()));
   const y = Math.max(0, Math.min(box.min.y, height - box.height()));
   return Rect.fromMinSize(vec2(x, y), box.size());
 }
 
-function rowsHome() {
-  return fitRows(width >= 1080 ? rect(792, 150, 260, 302) : rect(80, 416, 260, 190));
+function showTabs() {
+  return width >= sceneTabs.size().x + 16 && height >= 560;
 }
 
-const rowsPanel = makePanel('rows', 'Virtual rows', rowsHome(), (ui, scroll) => {
+function toolbarY() {
+  return height - (width < 760 ? 36 : 84) - (width < 1000 ? 58 : 0);
+}
+
+function panelHomes(): [Rect, Rect, Rect] {
+  if (width >= 1080 && height >= 570) {
+    return [rect(80, 90, 340, 302), rect(456, 120, 300, 302), rect(792, 150, 260, 302)];
+  }
+  const top = showTabs() ? 90 : 12;
+  const room = toolbarY() - 30 - top;
+  if (width >= 690) {
+    const x = (width - 660) / 2;
+    const h = Math.max(95, Math.min(302, Math.floor((room - 12) * .6)));
+    const rows = Math.max(80, Math.min(190, room - h - 12));
+    return [rect(x, top, 340, h), rect(x + 360, top, 300, h), rect(x, top + h + 12, 340, rows)];
+  }
+  const w = Math.min(width - 20, 340);
+  const x = (width - w) / 2;
+  const h = Math.max(84, Math.min(302, Math.floor((room - 20) * .38)));
+  const rows = Math.max(62, Math.min(190, room - 20 - 2 * h));
+  return [rect(x, top, w, h), rect(x, top + h + 10, w, h), rect(x, top + 2 * h + 20, w, rows)];
+}
+
+const [controlsHome, textHome, rowsHome] = panelHomes();
+const rowsPanel = makePanel('rows', 'Virtual rows', rowsHome, (ui, scroll) => {
   const rowHeight = 28;
   ui.scrollRows(scroll, rowHeight, 100_000, (row, i) => {
     row.strong(`Row ${(i + 1).toLocaleString('en-US')} of 100,000`);
@@ -370,8 +400,8 @@ const rowsPanel = makePanel('rows', 'Virtual rows', rowsHome(), (ui, scroll) => 
 }, { axis: 'both', contentWidth: 338 });
 
 const panels = [
-  makePanel('controls', 'Controls', rect(80, 90, 340, 302), (ui, scroll) => ui.scroll(scroll, panelContent)),
-  makePanel('text', 'Notes and icons', rect(456, 120, 300, 302), (ui, scroll) => ui.scroll(scroll, textContent)),
+  makePanel('controls', 'Controls', controlsHome, (ui, scroll) => ui.scroll(scroll, panelContent)),
+  makePanel('text', 'Notes and icons', textHome, (ui, scroll) => ui.scroll(scroll, textContent)),
   rowsPanel,
 ];
 
@@ -438,10 +468,9 @@ function frame(now: number) {
   if (!sceneTabs.isHeld()) sceneTabs.selected = scenes.value - 1;
   const stacked = width < 1000;
   const compact = width < 750;
-  const presetsY = height - 80;
-  const toolbarY = stacked ? presetsY - 58 : presetsY;
-  const tabY = tabPlace.selected === 0 ? 52 : toolbarY - 66;
-  ui.region('backdrops', rect(0, tabY - 52, width, 104), tabs => {
+  const barY = toolbarY();
+  const tabY = tabPlace.selected === 0 ? 52 : barY - 66;
+  if (showTabs()) ui.region('backdrops', rect(0, tabY - 52, width, 104), tabs => {
     if (tabs.tabBar(sceneTabs, tabs.maxRect.center())) scenes.value = sceneTabs.selected + 1;
   });
   const motionLabel = animate.on ? 'Pause' : 'Play';
@@ -452,7 +481,7 @@ function frame(now: number) {
   openShortcuts.label = compact ? '' : 'Shortcuts';
   // Center the closed toolbar while leaving room for three actions to its right.
   const inset = stacked ? 0 : Math.min(3 * 64, width - 1000);
-  const row = new Ui(ctx, rect(inset, toolbarY - 26, width - inset, 52), 'buttons');
+  const row = new Ui(ctx, rect(inset, barY - 26, width - inset, 52), 'buttons');
   row.spacing = width < 500 ? 6 : 12;
   row.horizontal(r => {
     const sceneLabel = SCENE_LIST[scenes.value - 1]!.label;
@@ -479,7 +508,7 @@ function frame(now: number) {
     r.tooltip('Show the keyboard shortcuts in a window you can drag');
     if (!stacked) showAccents(r);
   }, 'center');
-  if (stacked) showAccents(new Ui(ctx, rect((width - 244) / 2, presetsY - 26, 244, 52), 'accents'));
+  if (stacked) showAccents(new Ui(ctx, rect((width - 244) / 2, barY + 32, 244, 52), 'accents'));
   ui.window(shortcuts, win => {
     win.secondary('1 to 6: choose a backdrop');
     win.secondary('Drag a grip to reorder the library.');
@@ -521,7 +550,7 @@ function frame(now: number) {
   const acted = ui.toast(toasts);
   if (acted !== null && acted === undoToastId && undoTargets) {
     panels.forEach((panel, i) => {
-      if (undoTargets?.[i]) panel.target = panel === rowsPanel ? fitRows(undoTargets[i]!) : undoTargets[i]!;
+      if (undoTargets?.[i]) panel.target = fitPanel(Rect.fromMinSize(undoTargets[i]!.min, panel.home.size()));
     });
     undoTargets = null;
     undoToastId = null;

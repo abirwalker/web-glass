@@ -2,6 +2,8 @@
 
 Follow the [demo setup](README.md#run-the-demo) to install the dependencies and run the project locally.
 
+Open [the playground](http://127.0.0.1:5180/index.html) to switch between demos. `npm run build:site` prepares a static copy in `dist/playground/`. GitHub Pages serves the contents of that directory from the `gh-pages` branch. Publishing a new build is a separate step from merging a change to `main`.
+
 ## How it works
 
 The [demo](demo/glass.ts) creates each widget once and reuses it across frames. For example, a [switch](src/widgets/switch.ts) remembers whether it’s on and where its thumb is as it moves.

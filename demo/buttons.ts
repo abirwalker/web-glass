@@ -8,7 +8,11 @@ const container = document.querySelector<HTMLElement>('#dom')!;
 const select = document.querySelector('select')!;
 const output = document.querySelector('output')!;
 const backend = new URLSearchParams(location.search).get('backend') === 'webgl2' ? 'webgl2' : 'auto';
-const renderer = await createRenderer(canvas, backend);
+const renderer = await createRenderer(canvas, backend).catch(error => {
+  output.textContent = 'The canvas comparison needs WebGPU or WebGL2. Try the HTML controls demo instead.';
+  select.disabled = true;
+  throw error;
+});
 const theme = new Theme();
 theme.adaptive = false;
 const ctx = new Context(theme);
