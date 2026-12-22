@@ -1,6 +1,6 @@
 # web-glass
 
-A TypeScript library for building Liquid Glass interfaces on the web with WebGPU.
+A TypeScript library for building Liquid Glass interfaces on the web with WebGPU and WebGL2.
 
 It supports real-time refraction, blur, spring animations and interactive controls. No runtime dependencies.
 
@@ -19,17 +19,33 @@ See the [documentation](https://github.com/abirwalker/web-glass/wiki) for setup 
 npm install @abirwalker/web-glass
 ```
 
-The [npm package](https://www.npmjs.com/package/@abirwalker/web-glass) includes TypeScript declarations. Import the controls you need in a browser project with WebGPU support.
+The [npm package](https://www.npmjs.com/package/@abirwalker/web-glass) includes TypeScript declarations. For a canvas interface, `createRenderer` tries WebGPU first and falls back to WebGL2.
 
 ```ts
-import { Button, Context, Renderer, Ui } from '@abirwalker/web-glass';
+import { createRenderer } from '@abirwalker/web-glass';
+
+const canvas = document.querySelector('canvas')!;
+const renderer = await createRenderer(canvas);
 ```
 
 See [the demo source](https://github.com/abirwalker/web-glass/blob/main/demo/glass.ts) for a complete example of how to set up a canvas, handle input and draw each frame.
 
+## HTML controls
+
+To add glass to an existing HTML button, use the DOM entry point. The browser still handles layout, focus and clicks.
+
+```ts
+import { attachGlass } from '@abirwalker/web-glass/dom';
+
+const button = document.querySelector('button')!;
+const detach = attachGlass(button, { material: 'regular', interactive: true });
+```
+
+Call `detach()` when removing the button. This shortcut uses SVG or CSS backdrop filters. To refract a canvas, image or video with WebGPU or WebGL2, pass it to [createGlassLayer](https://github.com/abirwalker/web-glass/wiki/DOM-controls).
+
 ## Run the demo
 
-To run the demo locally, use Node.js 22.18 or later and a browser with WebGPU enabled, such as Chrome or Edge.
+To run the demo locally, use Node.js 22.18 or later and a browser with WebGPU or WebGL2.
 
 Clone the repository, install the dependencies and start the demo server.
 
@@ -45,6 +61,8 @@ Open [the demo](http://127.0.0.1:5180/) and select **Stripes**. Grab an empty pa
 - **Compare materials.** Below the **Glass tint** slider, scroll to **Panel** and switch between **Thick**, **Regular** and **Clear**.
 - **Scroll through 100,000 rows.** The list draws only the rows in view and a few just outside it.
 - **Try the keyboard.** Press **Tab** to focus a slider, then use the arrow keys to adjust it.
+
+Open the [DOM demo](http://127.0.0.1:5180/demo/dom.html) to switch renderers or [compare buttons](http://127.0.0.1:5180/demo/buttons.html) to see the same controls drawn on a canvas and styled in HTML.
 
 ## Contributing
 
