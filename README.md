@@ -4,7 +4,7 @@ A TypeScript library for building Liquid Glass interfaces on the web with WebGPU
 
 It supports real-time refraction, blur, spring animations and interactive controls. No runtime dependencies.
 
-See the [documentation](https://github.com/abirwalker/web-glass/wiki) for setup instructions, examples and the API reference.
+[Try the playground](https://abirwalker.github.io/web-glass/) in your browser or see the [documentation](https://github.com/abirwalker/web-glass/wiki) for setup instructions, examples and the API reference.
 
 <p align="center">
   <picture>
@@ -44,6 +44,8 @@ const detach = attachGlass(button, { material: 'regular', interactive: true });
 Call `detach()` when removing the button. This shortcut uses SVG or CSS backdrop filters. To refract a canvas, image or video with WebGPU or WebGL2, pass it to [createGlassLayer](https://github.com/abirwalker/web-glass/wiki/DOM-controls).
 
 ## Run the demo
+
+Open the [canvas demo](https://abirwalker.github.io/web-glass/#canvas), try [HTML controls](https://abirwalker.github.io/web-glass/#html) or [compare buttons](https://abirwalker.github.io/web-glass/#buttons) side by side.
 
 To run the demo locally, use Node.js 22.18 or later and a browser with WebGPU or WebGL2.
 
