@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>web-glass: glass on WebGPU</title>
+  <title>Canvas controls · web-glass</title>
   <link rel="icon" href="data:,">
   <style>
     html, body { margin: 0; height: 100%; overflow: hidden; background: #111; color: #fff; font: 14px system-ui, sans-serif; }
@@ -11,6 +11,8 @@
     #passes { position: fixed; right: 16px; top: 12px; padding: 6px 12px; border-radius: 999px; background: rgb(0 0 0 / 55%); pointer-events: none; }
     #caption { position: fixed; left: 16px; bottom: 12px; padding: 6px 12px; border-radius: 999px; background: rgb(0 0 0 / 55%); pointer-events: none; }
     @media (max-width: 960px) { #caption span { display: none; } }
+    @media (max-width: 899px) { #passes { display: none; } }
+    @media (max-width: 759px) { #caption { display: none; } }
     #error { position: fixed; inset: 0; display: none; place-items: center; padding: 32px; text-align: center; background: #111; }
   </style>
 </head>
