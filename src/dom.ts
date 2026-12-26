@@ -5,6 +5,7 @@ import { Corner, Glass, Material } from './material.ts';
 import { Theme } from './theme.ts';
 import { Press, applyPress } from './widgets/press.ts';
 import { Lenses } from './dom-lenses.ts';
+export { Lenses };
 
 export type GlassMode = 'webgpu' | 'webgl2' | 'svg' | 'css';
 export interface GlassLayerOptions {
@@ -236,7 +237,8 @@ export function createGlassLayer(options: GlassLayerOptions = {}) {
     for (const { item, bounds, radius, visible } of rows) {
       const selector = '[data-web-glass="' + item.id + '"]';
       const m = item.material;
-      const lens = !gpu && canLens && visible ? lenses.lens(bounds.width(), bounds.height(), radius, m) : '';
+      const lens = !gpu && canLens && visible
+        ? lenses.lens(bounds.width(), bounds.height(), Corner.circular(Math.round(radius)), m) : '';
       const filter = gpu ? 'none' : 'blur(' + m.blur + 'px) saturate(140%) ' + lens;
       const fill = gpu ? 'transparent' : item.fallbackColor;
       // A positioned canvas paints in front of unpositioned text, even with pointer-events disabled.
@@ -364,6 +366,7 @@ export function createGlassLayer(options: GlassLayerOptions = {}) {
       changes.disconnect();
       resize.disconnect();
       for (const element of items.keys()) detach(element);
+      lenses.dispose();
       lose();
       canvas.remove();
       snapshot = scaled = undefined;

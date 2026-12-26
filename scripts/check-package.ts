@@ -46,8 +46,14 @@ try {
   assert.equal(entry.types, './lib/index.d.ts', 'Unexpected declaration entry point');
   assert.equal(entry.default, './lib/index.js', 'Unexpected JavaScript entry point');
   writeFileSync(join(consumer, 'test.ts'), `
-import { Button, Renderer } from '@abirwalker/web-glass';
-import { createGlassLayer, attachGlass } from '@abirwalker/web-glass/dom';
+import { Button, Corner, Material, Renderer } from '@abirwalker/web-glass';
+import { createGlassLayer, attachGlass, Lenses } from '@abirwalker/web-glass/dom';
+if (typeof Lenses.prototype.dispose !== 'function') throw Error('Missing standalone lens API');
+function lensPass(lenses: Lenses): string {
+  const filter = lenses.lens(80, 40, Corner.CAPSULE, Material.LENS);
+  lenses.sweep();
+  return filter;
+}
 if (typeof createGlassLayer !== 'function' || typeof attachGlass !== 'function') throw Error('Missing DOM exports');
 if (new Button('OK').label !== 'OK' || typeof Renderer.create !== 'function') throw Error('Invalid package exports');
 `);
