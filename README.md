@@ -43,6 +43,28 @@ const detach = attachGlass(button, { material: 'regular', interactive: true });
 
 Call `detach()` when removing the button. This shortcut uses SVG or CSS backdrop filters. To refract a canvas, image or video with WebGPU or WebGL2, pass it to [createGlassLayer](https://github.com/abirwalker/web-glass/wiki/DOM-controls).
 
+### Standalone SVG lenses
+
+Use `Lenses` when your app already handles layout, colors and interaction. It adds SVG filters to the document without styling your controls or installing observers.
+
+```ts
+import { Corner, Material } from '@abirwalker/web-glass';
+import { Lenses } from '@abirwalker/web-glass/dom';
+
+const lenses = new Lenses();
+function update(controls: HTMLElement[]) {
+  for (const el of controls) {
+    const url = lenses.lens(el.offsetWidth, el.offsetHeight, Corner.CAPSULE, Material.LENS);
+    el.style.backdropFilter = `blur(12px) ${url}`;
+  }
+  lenses.sweep();
+}
+```
+
+Pass dimensions in CSS pixels. Use `Corner.radius(12)` or `12` for continuous corners, and `Corner.circular(12)` for circular corners. An empty string leaves the blur alone for collapsed surfaces, dimensions over 4096 pixels, maps over 1,048,576 pixels or an unavailable 2D context. Use plain blur in browsers without SVG backdrop filter support.
+
+Each `Lenses` instance shares matching filters. Call `update` with **all** active controls on each layout change: `sweep()` removes filters unused since the last pass. For a single control you can give it its own instance. Call `lenses.dispose()` when removing the controls.
+
 ## Run the demo
 
 To run the demo locally, use Node.js 22.18 or later and a browser with WebGPU or WebGL2.

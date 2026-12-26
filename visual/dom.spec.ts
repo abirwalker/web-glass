@@ -71,6 +71,44 @@ test('one transparent canvas preserves native controls, clipping and paint order
   expect(errors).toEqual([]);
 });
 
+test('standalone lenses preserve caller styles and release only their own filters', async ({ page }) => {
+  await page.goto('/visual/scene.html');
+  const result = await page.evaluate(async () => {
+    const path = '/dist/src/dom.js';
+    const { Lenses } = await import(path) as typeof import('../src/dom.ts');
+    const materialPath = '/dist/src/material.js';
+    const { Corner, Material } = await import(materialPath) as typeof import('../src/material.ts');
+    const button = document.createElement('button');
+    button.style.cssText = 'background:red;backdrop-filter:blur(4px)';
+    document.body.append(button);
+    const original = button.outerHTML;
+    const styles = document.head.innerHTML;
+    const lenses = new Lenses();
+    const other = new Lenses();
+    const count = () => document.querySelectorAll('filter').length;
+    const invalid = [0, -1, NaN, Infinity, 4097, 2048].map(w => lenses.lens(w, 600, 8, Material.LENS));
+    const round = lenses.lens(80, 40, Corner.circular(10), Material.LENS);
+    const continuous = lenses.lens(80, 40, 10, Material.LENS);
+    const capsule = lenses.lens(80, 40, Corner.CAPSULE, Material.LENS);
+    const independent = other.lens(80, 40, Corner.CAPSULE, Material.LENS);
+    const maps = new Set([...document.querySelectorAll('feImage')].map(node => node.getAttribute('href')));
+    lenses.sweep();
+    const shared = lenses.lens(79.5, 40, Corner.radius(10), Material.LENS);
+    lenses.sweep();
+    const retained = count();
+    lenses.lens(90, 40, 10, Material.LENS);
+    lenses.dispose();
+    lenses.dispose();
+    const isolated = count() === 1 && !!document.getElementById(independent.slice(5, -1));
+    other.dispose();
+    return { invalid, distinct: new Set([round, continuous, capsule, independent]).size,
+      maps: maps.size, shared: shared === continuous, retained, isolated, remaining: count(),
+      untouched: button.outerHTML === original && document.head.innerHTML === styles };
+  });
+  expect(result).toEqual({ invalid: Array(6).fill(''), distinct: 4, maps: 3, shared: true,
+    retained: 2, isolated: true, remaining: 0, untouched: true });
+});
+
 test('native fallback shares lenses and releases them on resize and detach', async ({ page }, info) => {
   await page.goto('/visual/scene.html');
   const result = await page.evaluate(async backend => {
