@@ -110,3 +110,49 @@ test('overlapping glass, masks, images, icons and text agree across backends', a
   expect(result.mean).toBeLessThan(.25);
   expect(result.large).toBeLessThan(30);
 });
+
+test('overlay reuses a blurred capture until the source or output changes', async ({ page }) => {
+  await page.goto('/visual/scene.html');
+  const samples = await page.evaluate(async () => {
+    const path = '/dist/src/index.js';
+    const { WebGLRenderer, Context, vec2, Glass, Material, rect } = await import(path) as typeof import('../src/index.ts');
+    const canvas = document.querySelector('canvas')!;
+    canvas.width = 1281;
+    const renderer = new WebGLRenderer(canvas, true);
+    const gl = canvas.getContext('webgl2')!;
+    const ctx = new Context();
+    const source = document.createElement('canvas');
+    const brush = source.getContext('2d')!;
+    let copies = 0;
+    const blit = gl.blitFramebuffer.bind(gl);
+    gl.blitFramebuffer = (...args) => { copies++; blit(...args); };
+    function fill(color: string) {
+      source.width = canvas.width;
+      source.height = canvas.height;
+      brush.fillStyle = color;
+      brush.fillRect(0, 0, source.width, source.height);
+    }
+    function draw(live = false, x = 64) {
+      ctx.begin(vec2(canvas.width, canvas.height), 1, 0);
+      ctx.paint.addGlass(Glass.of(rect(x - 48, 0, 96, canvas.height), 12, Material.THICK));
+      ctx.end();
+      renderer.render(live ? source : null, ctx.paint, { ppp: 1 });
+      const pixel = new Uint8Array(4);
+      gl.readPixels(x, canvas.height >> 1, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+      if (gl.getError()) throw Error('WebGL overlay draw failed');
+      return [copies, pixel[0]! > pixel[1]! ? 'red' : 'green'];
+    }
+    fill('red');
+    renderer.capture(source);
+    const results = [draw(), draw()];
+    fill('lime');
+    results.push(draw(true), draw());
+    renderer.capture(source);
+    results.push(draw());
+    canvas.width += 32;
+    results.push(draw(), draw(), draw(false, 1200), draw(false, 1200));
+    renderer.destroy();
+    return results;
+  });
+  expect(samples).toEqual([[1, 'red'], [1, 'red'], [1, 'green'], [2, 'red'], [3, 'green'], [4, 'green'], [4, 'green'], [5, 'green'], [5, 'green']]);
+});

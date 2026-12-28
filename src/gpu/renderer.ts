@@ -14,6 +14,7 @@
  * Not ported yet: sprites, captures of only the region behind each pass (the whole
  * frame is copied), damage tracking, half resolution insides and automatic quality.
  */
+import { captures, envelope, mipRect, type Region } from './captures.ts';
 import { GLASS_WORDS, SHAPE_WORDS } from './glass-list.ts';
 import { MASK_WORDS, SHAPE_INST_WORDS, type PaintList } from './paint-list.ts';
 import { reorder } from './records.ts';
@@ -96,7 +97,7 @@ export class Renderer {
   private readonly glassLayout: GPUBindGroupLayout;
   private readonly shapeLayout: GPUBindGroupLayout;
   private readonly downPipeline: GPURenderPipeline;
-  private readonly presentPipeline: GPURenderPipeline;
+  private readonly presentPipeline: GPURenderPipeline | null;
   private readonly glassPipeline: GPURenderPipeline;
   private readonly shapePipeline: GPURenderPipeline;
   // Sprites are not ported yet, and shapes without a picture sample nothing; both still need a texture bound.
@@ -197,14 +198,14 @@ export class Renderer {
       vertex: { module: blur, entryPoint: 'vs' },
       fragment: { module: blur, entryPoint: 'fs', targets: [{ format: SCENE_FORMAT }] },
     });
-    this.presentPipeline = device.createRenderPipeline({
+    this.presentPipeline = overlay ? null : device.createRenderPipeline({
       label: 'present', layout: blurLayout,
       vertex: { module: blur, entryPoint: 'vs' },
-      fragment: { module: blur, entryPoint: overlay ? 'overlay' : 'present', targets: [{ format }] },
+      fragment: { module: blur, entryPoint: 'present', targets: [{ format }] },
     });
     // Both shaders write premultiplied color.
     const over: GPUBlendComponent = { srcFactor: 'one', dstFactor: 'one-minus-src-alpha', operation: 'add' };
-    const target: GPUColorTargetState = { format: SCENE_FORMAT, blend: { color: over, alpha: over } };
+    const target: GPUColorTargetState = { format: overlay ? format : SCENE_FORMAT, blend: { color: over, alpha: over } };
     this.glassPipeline = device.createRenderPipeline({
       label: 'glass', layout: device.createPipelineLayout({ bindGroupLayouts: [this.glassLayout, oneTexture] }),
       vertex: { module: glass, entryPoint: 'vs' },
@@ -275,8 +276,13 @@ export class Renderer {
 
     const [lx, ly] = options.light ?? [0, -1];
     device.queue.writeBuffer(this.globals, 0, new Float32Array([width, height, width, height, lx, ly, options.time ?? 0, options.ppp, 0, 0, 0, 0]));
-    device.queue.copyExternalImageToTexture({ source: backdrop }, { texture: scene, mipLevel: 0 }, [width, height]);
     const p = plan({ commands: paint.commands(), shapes: paint.shapes(), glasses: paint.glass.glasses(), glassShapes: paint.glass.shapes() }, width, height);
+    const overlays = this.overlay ? captures(p, paint.glass.glasses(), width, height, options.ppp) : null;
+    if (!overlays || overlays.length) {
+      const [x, y, right, bottom] = overlays ? envelope(overlays) : [0, 0, width, height] as const;
+      const origin = { x, y };
+      device.queue.copyExternalImageToTexture({ source: backdrop, origin }, { texture: scene, origin }, [right - x, bottom - y]);
+    }
     this.glassPasses = p.passes.filter(x => x.hasGlass).length;
     this.upload(paint, p.glassOrder, p.shapeOrder);
     this.text.upload(device, this.atlas);
@@ -284,28 +290,29 @@ export class Renderer {
 
     const encoder = device.createCommandEncoder();
     const pictureGroups = paint.pictures().map(picture => this.picture(picture, encoder));
-    const frame = { texture: this.frameTexture! };
+    const frame = { texture: this.frameTexture ?? this.context.getCurrentTexture() };
+    const view = this.frameView ?? frame.texture.createView();
     const level0 = { texture: scene, mipLevel: 0 };
     if (this.overlay) {
       encoder.beginRenderPass({ colorAttachments: [{
-        view: this.frameView!, loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 0],
+        view, loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 0],
       }] }).end();
     } else {
       encoder.copyTextureToTexture(level0, frame, [width, height]);
     }
-    // Whether the scene still matches the frame, and whether its blur chain is built.
-    let synced = true;
-    let blurred = false;
+    let overlayBlurred = false;
     for (const [passIndex, pass] of p.passes.entries()) {
       if (pass.hasGlass) {
-        if (!synced) {
-          encoder.copyTextureToTexture(frame, level0, [width, height]);
-          synced = true;
-          blurred = false;
-        }
-        if (!blurred) {
-          this.blurChain(encoder);
-          blurred = true;
+        if (!overlayBlurred) {
+          const regions = overlays ?? captures(p, paint.glass.glasses(), width, height, options.ppp, pass);
+          if (!this.overlay && passIndex > 0) {
+            for (const [x, y, right, bottom] of regions) {
+              const origin = { x, y };
+              encoder.copyTextureToTexture({ texture: frame.texture, origin }, { texture: scene, origin }, [right - x, bottom - y]);
+            }
+          }
+          this.blurChain(encoder, regions);
+          overlayBlurred = this.overlay;
         }
         // The backdrop of this pass, before its glass is drawn over it.
         const range = measure.ranges[passIndex];
@@ -317,7 +324,7 @@ export class Renderer {
           c.end();
         }
       }
-      const draw = encoder.beginRenderPass({ colorAttachments: [{ view: this.frameView!, loadOp: 'load', storeOp: 'store' }] });
+      const draw = encoder.beginRenderPass({ colorAttachments: [{ view, loadOp: 'load', storeOp: 'store' }] });
       for (const run of pass.runs) {
         if (run.glass) {
           draw.setPipeline(this.glassPipeline);
@@ -332,16 +339,16 @@ export class Renderer {
         draw.draw(4, run.count, 0, run.start);
       }
       draw.end();
-      // DOM glass samples the supplied backdrop, never the transparent output.
-      synced = this.overlay;
     }
-    const present = encoder.beginRenderPass({
-      colorAttachments: [{ view: this.context.getCurrentTexture().createView(), loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, this.overlay ? 0 : 1] }],
-    });
-    present.setPipeline(this.presentPipeline);
-    present.setBindGroup(0, this.frameGroup!);
-    present.draw(3);
-    present.end();
+    if (this.presentPipeline) {
+      const present = encoder.beginRenderPass({
+        colorAttachments: [{ view: this.context.getCurrentTexture().createView(), loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 1] }],
+      });
+      present.setPipeline(this.presentPipeline);
+      present.setBindGroup(0, this.frameGroup!);
+      present.draw(3);
+      present.end();
+    }
     const slot = measure.keys.length ? this.readbacks.find(r => !r.busy) : undefined;
     if (slot) encoder.copyBufferToBuffer(this.stats, 0, slot.buffer, 0, measure.keys.length * 8);
     device.queue.submit([encoder.finish()]);
@@ -473,14 +480,18 @@ export class Renderer {
   }
 
   // Each level is the one above it halved with a tent filter, as rust-glass's chain is.
-  private blurChain(encoder: GPUCommandEncoder) {
+  private blurChain(encoder: GPUCommandEncoder, regions: Region[]) {
     for (let level = 1; level < this.levels.length; level++) {
       const down = encoder.beginRenderPass({
         colorAttachments: [{ view: this.levels[level]!, loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 1] }],
       });
       down.setPipeline(this.downPipeline);
       down.setBindGroup(0, this.levelGroups[level - 1]!);
-      down.draw(3);
+      for (const region of regions) {
+        const [x, y, right, bottom] = mipRect(region, level);
+        down.setScissorRect(x, y, right - x, bottom - y);
+        down.draw(3);
+      }
       down.end();
     }
   }
@@ -525,12 +536,6 @@ export class Renderer {
     this.backdropGroup = this.device.createBindGroup({
       layout: this.glassPipeline.getBindGroupLayout(1), entries: [{ binding: 0, resource: scene.createView() }],
     });
-    this.frameTexture?.destroy();
-    this.frameTexture = this.device.createTexture({
-      label: 'frame', size: [width, height], format: SCENE_FORMAT,
-      usage: TEXTURE.TEXTURE_BINDING | TEXTURE.RENDER_ATTACHMENT | TEXTURE.COPY_SRC | TEXTURE.COPY_DST,
-    });
-    this.frameView = this.frameTexture.createView();
     this.statsGroup = this.device.createBindGroup({
       layout: this.statsLayout,
       entries: [
@@ -541,6 +546,13 @@ export class Renderer {
         { binding: 4, resource: { buffer: this.statsInfo, size: 32 } },
       ],
     });
+    if (this.overlay) return;
+    this.frameTexture?.destroy();
+    this.frameTexture = this.device.createTexture({
+      label: 'frame', size: [width, height], format: SCENE_FORMAT,
+      usage: TEXTURE.TEXTURE_BINDING | TEXTURE.RENDER_ATTACHMENT | TEXTURE.COPY_SRC | TEXTURE.COPY_DST,
+    });
+    this.frameView = this.frameTexture.createView();
     this.frameGroup = this.device.createBindGroup({
       layout: this.textureLayout, entries: [{ binding: 0, resource: this.frameView }, { binding: 1, resource: this.sampler }],
     });

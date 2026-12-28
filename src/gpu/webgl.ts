@@ -1,5 +1,6 @@
 import type { Stat } from '../adapt.ts';
 import type { Picture } from '../picture.ts';
+import { captures, mipRect, type Region } from './captures.ts';
 import { GLASS_WORDS, SHAPE_WORDS } from './glass-list.ts';
 import * as shaders from './glsl.ts';
 import { MASK_WORDS, SHAPE_INST_WORDS, type PaintList } from './paint-list.ts';
@@ -100,6 +101,7 @@ export class WebGLRenderer {
   private scratchHeight = 0;
   private captureTarget?: WebGLFramebuffer;
   private captured?: WebGLTexture;
+  private cachedRegions: Region[] = [];
   private captureWidth = 0;
   private captureHeight = 0;
   private readonly frame: WebGLTexture;
@@ -167,7 +169,7 @@ export class WebGLRenderer {
   }
 
   // Keep the sampled level separate from the attachment to avoid a texture feedback loop.
-  private blur(tex: WebGLTexture, width: number, height: number, levels: number) {
+  private blur(tex: WebGLTexture, width: number, height: number, levels: number, regions?: Region[]) {
     const gl = this.gl;
     gl.activeTexture(gl.TEXTURE0);
     const w = Math.max(1, width >> 1);
@@ -183,12 +185,24 @@ export class WebGLRenderer {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAX_LEVEL, levels - 1);
     gl.useProgram(this.down.p);
+    if (regions) gl.enable(gl.SCISSOR_TEST);
     for (let level = 1; level < levels; level++) {
       gl.uniform1i(this.down.level, level - 1);
-      gl.viewport(0, 0, Math.max(1, width >> level), Math.max(1, height >> level));
-      gl.drawArrays(gl.TRIANGLES, 0, 3);
-      gl.copyTexSubImage2D(gl.TEXTURE_2D, level, 0, 0, 0, 0, Math.max(1, width >> level), Math.max(1, height >> level));
+      const w = Math.max(1, width >> level), h = Math.max(1, height >> level);
+      gl.viewport(0, 0, w, h);
+      if (regions) {
+        for (const region of regions) {
+          const [x, y, right, bottom] = mipRect(region, level);
+          gl.scissor(x, y, right - x, bottom - y);
+          gl.drawArrays(gl.TRIANGLES, 0, 3);
+          gl.copyTexSubImage2D(gl.TEXTURE_2D, level, x, y, x, y, right - x, bottom - y);
+        }
+      } else {
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+        gl.copyTexSubImage2D(gl.TEXTURE_2D, level, 0, 0, 0, 0, w, h);
+      }
     }
+    if (regions) gl.disable(gl.SCISSOR_TEST);
   }
 
   private picture(picture: Picture) {
@@ -222,6 +236,7 @@ export class WebGLRenderer {
     if (!source.width || !source.height || Math.max(source.width, source.height) > this.limit) {
       throw new RangeError('Invalid backdrop dimensions.');
     }
+    this.cachedRegions = [];
     this.captured ??= texture(gl, 0);
     this.captureTarget ??= gl.createFramebuffer();
     gl.activeTexture(gl.TEXTURE0);
@@ -237,6 +252,11 @@ export class WebGLRenderer {
     gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, source);
   }
 
+  private coversCapture(regions: Region[]) {
+    return regions.every(([x, y, right, bottom]) => this.cachedRegions.some(r =>
+      x >= r[0] && y >= r[1] && right <= r[2] && bottom <= r[3]));
+  }
+
   render(backdrop: Backdrop | null, paint: PaintList, options: FrameOptions) {
     if (this.destroyed) throw new Error('Renderer already destroyed.');
     const { gl } = this;
@@ -246,6 +266,7 @@ export class WebGLRenderer {
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.target);
     gl.activeTexture(gl.TEXTURE0);
     if (this.width !== width || this.height !== height) {
+      this.cachedRegions = [];
       this.width = width;
       this.height = height;
       this.levels = Math.min(6, 1 + Math.floor(Math.log2(Math.max(width, height))));
@@ -256,18 +277,27 @@ export class WebGLRenderer {
       gl.bindTexture(gl.TEXTURE_2D, this.frame);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
     }
+    const p = plan({ commands: paint.commands(), shapes: paint.shapes(), glasses: paint.glass.glasses(), glassShapes: paint.glass.shapes() }, width, height);
+    const overlays = this.overlay ? captures(p, paint.glass.glasses(), width, height, options.ppp) : null;
     const background = this.overlay ? this.scene : this.frame;
     gl.bindTexture(gl.TEXTURE_2D, background);
-    if (backdrop === null) {
-      if (!this.captureTarget) throw new Error('Call capture before rendering a cached backdrop.');
+    if (backdrop !== null) {
+      this.cachedRegions = [];
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, backdrop);
+    } else if (!this.captureTarget) {
+      throw new Error('Call capture before rendering a cached backdrop.');
+    } else if (!overlays || !this.coversCapture(overlays)) {
+      this.cachedRegions = [];
       this.attach(background);
       gl.bindFramebuffer(gl.READ_FRAMEBUFFER, this.captureTarget);
-      gl.blitFramebuffer(0, 0, this.captureWidth, this.captureHeight, 0, 0, width, height, gl.COLOR_BUFFER_BIT, gl.LINEAR);
+      gl.enable(gl.SCISSOR_TEST);
+      for (const [x, y, right, bottom] of overlays ?? [[0, 0, width, height] as Region]) {
+        gl.scissor(x, y, right - x, bottom - y);
+        gl.blitFramebuffer(0, 0, this.captureWidth, this.captureHeight, 0, 0, width, height, gl.COLOR_BUFFER_BIT, gl.LINEAR);
+      }
+      gl.disable(gl.SCISSOR_TEST);
       gl.bindFramebuffer(gl.READ_FRAMEBUFFER, this.target);
-    } else {
-      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, backdrop);
     }
-    const p = plan({ commands: paint.commands(), shapes: paint.shapes(), glasses: paint.glass.glasses(), glassShapes: paint.glass.shapes() }, width, height);
     this.glasses.write(reorder(paint.glass.glasses(), p.glassOrder, GLASS_WORDS, this.orderedGlass), this.limit);
     this.gshapes.write(paint.glass.shapes(), this.limit);
     this.shapes.write(reorder(paint.shapes(), p.shapeOrder, SHAPE_INST_WORDS, this.orderedShapes), this.limit);
@@ -293,8 +323,16 @@ export class WebGLRenderer {
         this.glassPasses++;
         gl.activeTexture(gl.TEXTURE0);
         gl.bindTexture(gl.TEXTURE_2D, this.scene);
-        if (!this.overlay) gl.copyTexSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 0, 0, width, height);
-        if (!this.overlay || this.glassPasses === 1) this.blur(this.scene, width, height, this.levels);
+        if (!this.overlay || (this.glassPasses === 1 && !this.cachedRegions.length)) {
+          const regions = overlays ?? captures(p, paint.glass.glasses(), width, height, options.ppp, pass);
+          if (!this.overlay) {
+            for (const [x, y, right, bottom] of regions) {
+              gl.copyTexSubImage2D(gl.TEXTURE_2D, 0, x, y, x, y, right - x, bottom - y);
+            }
+          }
+          this.blur(this.scene, width, height, this.levels, regions);
+          if (overlays && backdrop === null) this.cachedRegions = regions;
+        }
         if (probes.size && this.pending.length < 3) {
           const first = keys.length;
           const rects: number[] = [];
