@@ -49,3 +49,23 @@ test('DOM alert confirms destructive choice, defaults focus to cancel, and relea
   await expect(dialog).toHaveCount(0);
   expect(await page.evaluate(() => (window as Window & { __alertResult?: number | null }).__alertResult)).toBe(1);
 });
+
+test('overlays demo exercises glass styles, toast, and destructive alert', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', err => errors.push(err.message));
+  await page.goto('/demo/overlays.html');
+  await expect(page.locator('#panel')).toBeVisible();
+  await page.getByRole('button', { name: 'Clear' }).click();
+  await expect(page.locator('#stage')).toHaveAttribute('data-wg-style', 'clear');
+  await page.getByRole('button', { name: 'Frosted' }).click();
+  await expect(page.locator('#stage')).toHaveAttribute('data-wg-style', 'frosted');
+  await page.getByRole('button', { name: 'Check toast' }).click();
+  await expect(page.locator('#stage [role="status"]')).toContainText('Song link copied');
+  await page.getByRole('button', { name: 'Delete file' }).click();
+  const dialog = page.locator('dialog[data-wg-alert]');
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole('button', { name: 'Remove' }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.locator('#status')).toContainText('Confirmed removal');
+  expect(errors).toEqual([]);
+});

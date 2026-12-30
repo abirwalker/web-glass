@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="data:,">
+<title>DOM overlays &amp; themes · web-glass</title>
+<style>
+  * { box-sizing: border-box }
+  body { margin:0; background:#101119; color:#f6f6f8; color-scheme:dark; font:15px/1.45 system-ui,-apple-system,sans-serif }
+  main { width:min(960px,92%); margin:clamp(24px,6vh,64px) auto }
+  header, footer { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:12px }
+  header { margin-bottom:20px }
+  h1 { font-size:clamp(1.6rem,4vw,2.4rem); letter-spacing:-.04em; margin:0 }
+  .toolbar { display:flex; align-items:center; flex-wrap:wrap; gap:12px }
+  label { display:inline-flex; align-items:center; gap:8px; font-size:14px; color:#c8c9d4 }
+  select { font:inherit; color:#fff; border:1px solid #484a56; background:#1e1f26; border-radius:999px; padding:7px 14px; cursor:pointer }
+  .segmented { display:inline-flex; padding:3px; border-radius:999px; background:#1e1f26; border:1px solid #353744 }
+  .segmented button {
+    border:0; border-radius:999px; padding:6px 14px; background:transparent; color:#c8c9d4;
+    font:600 13px/1.2 system-ui,sans-serif; cursor:pointer; transition:background .15s ease, color .15s ease;
+  }
+  .segmented button[aria-pressed="true"] { background:#fafafa; color:#141414 }
+  .segmented button:focus-visible, .btn:focus-visible, select:focus-visible { outline:2px solid #8dccff; outline-offset:2px }
+  #stage {
+    position:relative; isolation:isolate; overflow:hidden; border-radius:28px;
+    min-height:clamp(420px,62vh,580px); padding:clamp(20px,4vw,40px);
+    display:grid; place-items:center;
+  }
+  #art { position:absolute; inset:0; width:100%; height:100%; pointer-events:none }
+  #panel {
+    position:relative; z-index:1; width:min(100%,460px); padding:24px; border-radius:24px;
+    background:var(--wg-panel);
+    backdrop-filter:var(--wg-panel-filter) var(--demo-lens, );
+    -webkit-backdrop-filter:var(--wg-panel-filter) var(--demo-lens, );
+    box-shadow:var(--wg-panel-shadow);
+    color:#fff;
+  }
+  #panel h2 { margin:0 0 4px; font-size:20px; letter-spacing:-.02em }
+  #panel p { margin:0 0 18px; font-size:13px; color:rgb(255 255 255 / 68%) }
+  .group { padding-top:14px; border-top:1px solid rgb(255 255 255 / 10%) }
+  .group + .group { margin-top:16px }
+  .group-head { display:flex; align-items:center; justify-content:space-between; gap:10px; margin-bottom:10px }
+  .group h3 { margin:0; font-size:13px; font-weight:700; color:rgb(255 255 255 / 72%) }
+  .row { display:flex; flex-wrap:wrap; gap:8px }
+  .btn {
+    display:inline-flex; align-items:center; justify-content:center; gap:6px;
+    min-height:36px; padding:8px 15px; border:0; border-radius:999px;
+    background:var(--wg-control); box-shadow:var(--wg-rim); color:#fff;
+    font:600 13px/1.2 system-ui,sans-serif; cursor:pointer;
+    transition:background .14s ease, color .14s ease, transform .12s ease;
+  }
+  .btn:hover { background:var(--wg-hover) }
+  .btn:active { background:var(--wg-pressed); transform:scale(.97) }
+  .btn.primary { background:var(--wg-accent); color:var(--wg-on-accent); box-shadow:none }
+  .btn.primary:hover { background:#e6e6e6 }
+  .btn.danger { background:var(--wg-danger); color:var(--wg-danger-text); box-shadow:var(--wg-danger-shadow) }
+  .btn.danger:hover { background:var(--wg-danger-hover); color:#ffa59e }
+  .pill-toggle { font-size:12px; color:rgb(255 255 255 / 74%) }
+  .pill-toggle select { padding:4px 10px; font-size:12px; border-color:rgb(255 255 255 / 18%); background:var(--wg-field) }
+  footer { padding:18px 0 0; font-size:13px; color:#c0c2ce }
+  input[type="checkbox"] { accent-color:#fafafa; width:15px; height:15px }
+  @media (prefers-reduced-motion: reduce) {
+    .btn:active { transform:none }
+  }
+</style>
+<main inert>
+  <header>
+    <h1>DOM overlays &amp; themes</h1>
+    <div class="toolbar">
+      <div class="segmented" role="group" aria-label="Glass style">
+        <button type="button" data-style="clear" aria-pressed="false">Clear</button>
+        <button type="button" data-style="regular" aria-pressed="true">Regular</button>
+        <button type="button" data-style="frosted" aria-pressed="false">Frosted</button>
+      </div>
+      <label>Backdrop <select id="backdrop">
+        <option value="photo">Photo</option>
+        <option value="stripes">Stripes</option>
+        <option value="glow">Glow</option>
+      </select></label>
+    </div>
+  </header>
+
+  <section id="stage" class="wg-dark" data-wg-style="regular">
+    <canvas id="art" aria-hidden="true"></canvas>
+    <article id="panel">
+      <h2>@abirwalker/web-glass/dom</h2>
+      <p>Standalone DOM <code>Toast</code>, native <code>&lt;dialog&gt;</code> <code>Alert</code>, and scoped dark glass themes backed by SVG <code>Lenses</code>.</p>
+
+      <div class="group">
+        <div class="group-head">
+          <h3>Toast notifications</h3>
+          <label class="pill-toggle">Placement <select id="placement">
+            <option value="bottom">Bottom</option>
+            <option value="top">Top</option>
+          </select></label>
+        </div>
+        <div class="row">
+          <button type="button" class="btn" data-toast="Check" data-msg="Song link copied">Check toast</button>
+          <button type="button" class="btn" data-toast="Info" data-msg="Dictionary saved locally">Info toast</button>
+          <button type="button" class="btn" data-toast="Warning" data-msg="Could not save file">Warning toast</button>
+        </div>
+      </div>
+
+      <div class="group">
+        <div class="group-head">
+          <h3>Modal alerts</h3>
+        </div>
+        <div class="row">
+          <button type="button" class="btn primary" id="open-notice">Show notice</button>
+          <button type="button" class="btn danger" id="open-delete">Delete file</button>
+        </div>
+      </div>
+    </article>
+  </section>
+
+  <footer>
+    <output id="status">Ready · Regular · SVG lenses</output>
+    <label><input id="blur-only" type="checkbox"> Blur only (skip SVG lens)</label>
+  </footer>
+</main>
+<script type="module" src="../dist/demo/overlays.js"></script>
+</html>
