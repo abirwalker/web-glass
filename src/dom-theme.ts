@@ -13,7 +13,7 @@ export const GLASS_STYLE_TINT: Readonly<Record<GlassStyle, number>> = Object.fre
 
 /** CSS declarations for a dark HTML control group (default `regular` style). Apply to a scoped selector. */
 export const darkGlassTheme = `
-  --wg-panel: rgb(22 20 32 / 48%);
+  --wg-panel: rgb(24 24 24 / 48%);
   --wg-panel-filter: saturate(${Material.THICK.saturation}) blur(${Material.THICK.blur}px) brightness(.72);
   --wg-panel-shadow: inset 0 1px 1px #ffffff38, inset 0 -1px 2px #ffffff26,
     0 ${Material.THICK.shadowY}px ${Material.THICK.shadowRadius}px rgb(0 0 0 / ${Material.THICK.shadow});
@@ -29,7 +29,7 @@ export const darkGlassTheme = `
   --wg-hover: rgb(255 255 255 / 14%);
   --wg-pressed: rgb(255 255 255 / 22%);
   --wg-accent: #fafafa;
-  --wg-on-accent: #141416;
+  --wg-on-accent: #141414;
   --wg-danger: rgb(255 69 58 / 20%);
   --wg-danger-hover: rgb(255 69 58 / 32%);
   --wg-danger-text: #ff8a82;
@@ -42,7 +42,7 @@ export const darkGlassTheme = `
 /** CSS variable overrides for each {@link GlassStyle} preset on top of {@link darkGlassTheme}. */
 export const darkGlassStyleThemes: Readonly<Record<GlassStyle, string>> = Object.freeze({
   clear: `
-  --wg-panel: rgb(18 18 28 / 26%);
+  --wg-panel: rgb(20 20 20 / 24%);
   --wg-panel-filter: saturate(1.35) blur(4px) brightness(.84);
   --wg-panel-shadow: inset 0 1px 1px #ffffff52, inset 0 -1px 2px #ffffff30,
     0 ${Material.THICK.shadowY}px ${Material.THICK.shadowRadius}px rgb(0 0 0 / ${Material.THICK.shadow});
@@ -51,7 +51,7 @@ export const darkGlassStyleThemes: Readonly<Record<GlassStyle, string>> = Object
 `,
   regular: '',
   frosted: `
-  --wg-panel: rgb(24 22 34 / 68%);
+  --wg-panel: rgb(28 28 28 / 68%);
   --wg-panel-filter: saturate(1.8) blur(28px) brightness(.66);
   --wg-control: linear-gradient(180deg, #ffffff38, #ffffff20);
   --wg-control-filter: saturate(1.6) blur(14px);

@@ -99,7 +99,7 @@ export class Toast {
     const el = this.element;
     if (el.hidden) return;
     const opaque = this.opaque.matches || !CSS.supports('backdrop-filter', 'blur(1px)');
-    el.style.background = opaque ? '#27272c' : 'var(--wg-panel, rgb(22 20 32 / 48%))';
+    el.style.background = opaque ? '#242424' : 'var(--wg-panel, rgb(24 24 24 / 48%))';
     const lens = opaque || this.simple ? '' : this.lenses.lens(el.offsetWidth, el.offsetHeight, Corner.radius(22), Material.THICK);
     el.style.backdropFilter = opaque ? 'none' : this.simple ? 'blur(18px)' : 'var(--wg-panel-filter, saturate(155%) blur(18px)) ' + lens;
     this.lenses.sweep();
