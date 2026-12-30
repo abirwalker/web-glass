@@ -396,3 +396,7 @@ export function attachGlass(element: HTMLElement, options?: GlassOptions) {
     }
   };
 }
+
+export { Alert, type DomAlertAction, type DomAlertActionKind, type DomAlertOptions } from './dom-alert.ts';
+export { Toast, type ToastOptions } from './dom-toast.ts';
+export { darkGlassTheme, darkGlassStyleThemes, GLASS_STYLE_TINT, type GlassStyle } from './dom-theme.ts';
