@@ -121,13 +121,17 @@ export class Button {
     return this.effect.isHeld();
   }
 
+  /** @internal Shared by the renderer and native fallback. */
+  fill(theme: Theme): Color | null {
+    if (this.kind === 'tinted') return this.tint ?? theme.accent;
+    return this.kind === 'prominent' || this.selected ? theme.accent : null;
+  }
+
   frame(rect: Rect, theme: Theme, surface: Surface, dt: number, adapter: Adapter | null = null, enabled = true): ButtonFrame {
     this.rect = rect;
     const gel = this.effect.frame(rect, theme, dt, enabled ? 1 : 0);
     const accent = theme.accent;
-    const fill = this.kind === 'prominent' ? accent
-      : this.kind === 'tinted' ? this.tint ?? accent
-      : this.selected ? accent : null;
+    const fill = this.fill(theme);
     const m = this.metrics(theme);
     const base = {
       rect: gel.rect, corner: this.corner, labelScale: gel.scale, fontSize: m.font,
@@ -149,7 +153,7 @@ export class Button {
   }
 }
 
-const ICON_GAP = 7;
+export const ICON_GAP = 7;
 
 /**
  * Where the icon and label of `f` go: side by side, centered on the swollen surface, the gap

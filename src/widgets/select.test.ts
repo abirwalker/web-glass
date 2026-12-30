@@ -6,6 +6,7 @@ import { Context } from '../ui/context.ts';
 import { Ui } from '../ui/ui.ts';
 import { Button } from './button.ts';
 import { Select } from './select.ts';
+import { MorphSelect } from './morph-select.ts';
 import { Sheet } from './sheet.ts';
 
 class FakeAccess implements AccessHost {
@@ -26,6 +27,69 @@ function makeCtx() {
   ctx.glyphs = { layout: (text, style) => ({ text, style, width: text.length * 8, height: 18, ascent: 14 }), entry: () => null, icon: () => null };
   return { ctx, access };
 }
+
+test('MorphSelect keeps a concentric inset and navigates in displayed order', () => {
+  const {ctx, access} = makeCtx();
+  const select = new MorphSelect(['Photo', 'Stripes', 'Dark', 'Light'], 2, {width:124});
+  let tick = 0;
+  const frame = () => {
+    ctx.begin(vec2(400, 300), 1, ++tick/60);
+    const changed = new Ui(ctx, rect(250, 14, 124, 270)).name('Backdrop').morphSelect(select);
+    ctx.end();
+    return changed;
+  };
+  frame();
+  ctx.keyDown('Tab');
+  frame();
+  ctx.keyDown('Enter');
+  frame();
+  for (let i = 0; i < 60; ++i) frame();
+  const rows = access.nodes.filter(node => node.role === 'option');
+  assert.deepEqual(rows.map(row => row.label), ['Dark', 'Photo', 'Stripes', 'Light']);
+  assert.equal(rows[0]!.id, access.focus);
+  const anchor = access.nodes.find(node => node.role === 'combobox')!.rect;
+  const shape = access.nodes.find(node => node.role === 'listbox')!.rect;
+  assert.equal(anchor.max.x, shape.max.x);
+  assert.equal(shape.width(), 184);
+  assert.equal(rows[0]!.rect.min.y - shape.min.y, 6);
+  assert.equal(rows[0]!.rect.min.x - shape.min.x, 6);
+  assert.equal(shape.max.x - rows[0]!.rect.max.x, 6);
+  assert.equal(shape.max.y - rows.at(-1)!.rect.max.y, 6);
+  ctx.keyDown('ArrowDown');
+  frame();
+  assert.equal(access.focus, rows[1]!.id);
+  ctx.keyDown('Enter');
+  assert.equal(frame(), true);
+  assert.equal(select.value(), 'Photo');
+  assert.equal(select.open, false);
+  ctx.keyDown(' ');
+  frame();
+  assert.equal(select.open, true);
+  ctx.keyDown('Escape');
+  frame();
+  assert.equal(select.open, false);
+  assert.equal(access.focus, access.nodes.find(node => node.role === 'combobox')!.id);
+});
+
+test('MorphSelect draws both ends of the stroke and skips spring motion when requested', () => {
+  const theme = new Context().theme;
+  const select = new MorphSelect(['One','Two'], 1, {popupWidth:210});
+  const frame = () => select.morph.frame(select, rect(20,20,120,44), rect(0,0,400,300), theme, 1/60);
+  const closed = frame();
+  assert.equal(closed.stroke[0].y, closed.stroke[2].y);
+  select.open = true;
+  const opening = frame();
+  assert.ok(opening.moving && opening.shape.width() > 120 && opening.shape.width() < 210);
+  theme.reduceMotion = true;
+  const open = frame();
+  assert.equal(open.moving, false);
+  assert.equal(open.shape.width(), 210);
+  assert.equal(open.innerRadius, 16);
+  assert.equal(open.stroke[0].y > open.stroke[2].y, true);
+  assert.equal(open.rows[0]!.bounds.center().y, open.shape.min.y+28);
+  select.open = false;
+  assert.deepEqual(frame().stroke, closed.stroke);
+});
 
 test('a select opens on click, picks an option, closes, and closes on outside press', () => {
   const { ctx, access } = makeCtx();

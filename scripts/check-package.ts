@@ -47,7 +47,10 @@ try {
   assert.equal(entry.default, './lib/index.js', 'Unexpected JavaScript entry point');
   writeFileSync(join(consumer, 'test.ts'), `
 import { Button, Corner, Material, Renderer } from '@abirwalker/web-glass';
-import { createGlassLayer, attachGlass, Lenses } from '@abirwalker/web-glass/dom';
+import { createGlassLayer, attachGlass, Lenses, DomSelect, DomMorphSelect, DomMenu, DomToast } from '@abirwalker/web-glass/dom';
+for (const widget of [DomSelect, DomMorphSelect, DomMenu, DomToast]) {
+  if (typeof widget.prototype.draw !== 'function' || typeof widget.prototype.dispose !== 'function') throw Error('Missing DOM widget');
+}
 if (typeof Lenses.prototype.dispose !== 'function') throw Error('Missing standalone lens API');
 function lensPass(lenses: Lenses): string {
   const filter = lenses.lens(80, 40, Corner.CAPSULE, Material.LENS);

@@ -25,7 +25,7 @@ export type { AccessAction, AccessHost, AccessInfo, AccessNode, Role } from './u
 export { Context, LONG_PRESS_WAIT, type ContextTrigger, type Key, type Order, type Response, type ScrollInput, type Sense, type TextHost, type TextInput, type TextKind } from './ui/context.ts';
 export { listen } from './ui/dom.ts';
 export { runFrames, type FrameLoop } from './ui/loop.ts';
-export { Ui, type Align, type MenuItemOptions, type SettingsRowOptions } from './ui/ui.ts';
+export { Ui, type Align, type MenuItemOptions, type SettingsRowOptions, type SelectLabel } from './ui/ui.ts';
 export { Alert, type AlertAction, type AlertActionKind, type AlertFrame, type AlertOptions } from './widgets/alert.ts';
 export { Button, type ButtonFrame, type ButtonKind, type ButtonOptions, type ButtonSize } from './widgets/button.ts';
 export { ButtonGroup, type ButtonGroupItem } from './widgets/button-group.ts';
@@ -37,6 +37,7 @@ export type { GaugeOptions, SpinnerOptions } from './widgets/progress.ts';
 export { ScrollArea, type ScrollAxis, type ScrollFrame, type ScrollOptions } from './widgets/scroll.ts';
 export { Segmented, type MeasureLabel, type SegmentedFrame, type SegmentedOptions } from './widgets/segmented.ts';
 export { Select, type SelectOptions } from './widgets/select.ts';
+export { MorphSelect, type MorphSelectOptions } from './widgets/morph-select.ts';
 export { Sheet, type SheetFrame, type SheetOptions, type SheetPlacement } from './widgets/sheet.ts';
 export { Stepper, type StepperOptions } from './widgets/stepper.ts';
 export { DragValue, type DragValueOptions } from './widgets/drag-value.ts';
@@ -46,4 +47,4 @@ export { Switch, type SwitchFrame, type SwitchOptions } from './widgets/switch.t
 export { TabBar, type Tab, type TabBarFrame } from './widgets/tab-bar.ts';
 export { TextArea, type TextAreaOptions } from './widgets/text-area.ts';
 export { EditableText, TextField, type TextFieldOptions } from './widgets/text-field.ts';
-export { Toast, type ToastFrame, type ToastItemFrame, type ToastItemOptions, type ToastOptions, type ToastPlacement } from './widgets/toast.ts';
+export { Toast, type ToastFrame, type ToastItemFrame, type ToastItemOptions, type ToastOptions, type ToastPlacement, type ToastLine, type ToastContent } from './widgets/toast.ts';
