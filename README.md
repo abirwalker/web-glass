@@ -65,14 +65,6 @@ Pass dimensions in CSS pixels. Use `Corner.radius(12)` or `12` for continuous co
 
 Each `Lenses` instance shares matching filters. Call `update` with **all** active controls on each layout change: `sweep()` removes filters unused since the last pass. For a single control you can give it its own instance. Call `lenses.dispose()` when removing the controls.
 
-### DOM components and theme tokens
-
-`@abirwalker/web-glass/dom` also exports reusable glass overlays and CSS custom-property themes:
-
-- **`Toast`**: Spring-animated glass status pill (`placement`, `duration`, `blurOnly`) using `Lenses` and built-in icons (`Check`, `Info`, `Warning`).
-- **`Alert`**: Native `<dialog>` modal confirmation/notice with `Lenses`, spring open/close, safe `Cancel` default focus, and soft tinted `destructive` buttons.
-- **`darkGlassTheme`, `darkGlassStyleThemes`, `GLASS_STYLE_TINT`**: Scoped dark glass CSS custom properties (`--wg-panel`, `--wg-control`, `--wg-danger`, etc.) with `clear`, `regular`, and `frosted` style presets.
-
 ## Run the demo
 
 Open the [canvas demo](https://abirwalker.github.io/web-glass/#canvas), try [HTML controls](https://abirwalker.github.io/web-glass/#html) or [compare buttons](https://abirwalker.github.io/web-glass/#buttons) side by side.
