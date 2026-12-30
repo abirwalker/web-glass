@@ -47,7 +47,13 @@ try {
   assert.equal(entry.default, './lib/index.js', 'Unexpected JavaScript entry point');
   writeFileSync(join(consumer, 'test.ts'), `
 import { Button, Corner, Material, Renderer } from '@abirwalker/web-glass';
-import { createGlassLayer, attachGlass, Lenses } from '@abirwalker/web-glass/dom';
+import { createGlassLayer, attachGlass, Lenses, Alert, Toast, darkGlassTheme, darkGlassStyleThemes, GLASS_STYLE_TINT, type GlassStyle } from '@abirwalker/web-glass/dom';
+const style: GlassStyle = 'frosted';
+if (!darkGlassTheme.includes('--wg-panel') || !darkGlassTheme.includes('--wg-danger')) throw Error('Missing DOM theme');
+if (!darkGlassStyleThemes.clear.includes('--wg-panel') || !darkGlassStyleThemes[style].includes('blur(28px)')) throw Error('Missing DOM style presets');
+if (GLASS_STYLE_TINT.clear !== 0 || GLASS_STYLE_TINT.frosted <= GLASS_STYLE_TINT.regular) throw Error('Invalid glass style tints');
+if (typeof Alert.prototype.open !== 'function') throw Error('Missing DOM Alert');
+if (typeof Toast.prototype.show !== 'function') throw Error('Missing DOM Toast');
 if (typeof Lenses.prototype.dispose !== 'function') throw Error('Missing standalone lens API');
 function lensPass(lenses: Lenses): string {
   const filter = lenses.lens(80, 40, Corner.CAPSULE, Material.LENS);
