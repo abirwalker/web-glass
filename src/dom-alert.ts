@@ -136,11 +136,11 @@ dialog[data-wg-alert] .wg-alert-btn[data-kind="destructive"]:hover {
 }
 dialog[data-wg-alert] .wg-alert-btn[data-kind="default"] {
   background: #fafafa;
-  color: #141416;
+  color: #141414;
   box-shadow: 0 4px 14px rgb(0 0 0 / 22%);
 }
 dialog[data-wg-alert] .wg-alert-btn[data-kind="default"]:hover {
-  background: #e6e6eb;
+  background: #e6e6e6;
 }
 @media (prefers-reduced-motion: reduce) {
   dialog[data-wg-alert] .wg-alert-btn:active {
@@ -364,7 +364,7 @@ export class Alert {
     const el = this.element;
     if (!el.open) return;
     const opaque = this.opaque.matches || !CSS.supports('backdrop-filter', 'blur(1px)');
-    el.style.background = opaque ? '#27272c' : 'var(--wg-panel, rgb(22 20 32 / 58%))';
+    el.style.background = opaque ? '#242424' : 'var(--wg-panel, rgb(24 24 24 / 58%))';
     const lens = opaque || this.simple ? '' : this.lenses.lens(el.offsetWidth, el.offsetHeight, Corner.radius(28), Material.THICK);
     el.style.backdropFilter = opaque ? 'none'
       : this.simple ? 'saturate(140%) blur(24px) brightness(0.9)'
