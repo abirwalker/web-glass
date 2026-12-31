@@ -16,12 +16,19 @@ function target(host: HTMLElement, role: string, label: string) {
   return el;
 }
 
-function position(el: HTMLElement, bounds: Rect, checked: boolean) {
+function position(el: HTMLButtonElement, bounds: Rect, checked: boolean, inert: boolean) {
+  const hidden = !bounds.isPositive();
+  const inactive = inert || hidden;
+  if (el.disabled !== inactive) el.disabled = inactive;
+  if (el.inert !== inactive) el.inert = inactive;
+  el.style.visibility = hidden ? 'hidden' : 'visible';
+  el.style.pointerEvents = el.disabled ? 'none' : 'auto';
+  el.setAttribute('aria-checked', String(checked));
+  if (hidden) return;
   el.style.left = bounds.min.x+'px';
   el.style.top = bounds.min.y+'px';
   el.style.width = bounds.width()+'px';
   el.style.height = bounds.height()+'px';
-  el.setAttribute('aria-checked', String(checked));
 }
 
 function track(host: HTMLElement, el: HTMLButtonElement, model: Switch | Segmented | Checkbox, wake: () => void) {
@@ -31,7 +38,7 @@ function track(host: HTMLElement, el: HTMLButtonElement, model: Switch | Segment
     return vec2(e.clientX-box.left-host.clientLeft, e.clientY-box.top-host.clientTop);
   };
   el.onpointerdown = e => {
-    if (!e.isPrimary || e.button !== 0 || pointer !== undefined) return;
+    if (el.disabled || !e.isPrimary || e.button !== 0 || pointer !== undefined) return;
     pointer = e.pointerId;
     if (!(model instanceof Checkbox)) el.setPointerCapture(pointer);
     if (model instanceof Checkbox) model.press(point(e));
@@ -54,43 +61,56 @@ function track(host: HTMLElement, el: HTMLButtonElement, model: Switch | Segment
     if (pointer !== e.pointerId) return;
     pointer = undefined;
     if (model instanceof Checkbox) model.release(point(e), el.matches(':hover'));
-    else if (e.type === 'pointerup') model.release(point(e).x);
+    else if (!el.disabled && e.type === 'pointerup') model.release(point(e).x);
     else model.cancel();
     wake();
+  };
+  return () => {
+    if (pointer === undefined) return;
+    if (el.hasPointerCapture(pointer)) el.releasePointerCapture(pointer);
+    pointer = undefined;
+    if (model instanceof Checkbox) model.release(vec2(0,0), false);
+    else model.cancel();
   };
 }
 
 /** Place the host over the canvas in the same CSS coordinate system. */
 export class DomSwitch extends Switch {
   readonly element: HTMLButtonElement;
+  private readonly stopTracking: () => void;
   onchange?: (on: boolean) => void;
 
   constructor(host: HTMLElement, label: string, wake: () => void, on = false, options: SwitchOptions = {}) {
     super(on, options);
     this.element = target(host, 'switch', label);
-    track(host, this.element, this, wake);
+    this.stopTracking = track(host, this.element, this, wake);
     this.element.onclick = event => {
       if (event.detail === 0) { this.toggle(); wake(); }
     };
   }
 
   draw(ui: Ui) {
-    const changed = ui.ctx.withInert(() => ui.switch(this, r => position(this.element, r, this.on)));
+    const inert = ui.ctx.isInert;
+    const changed = ui.ctx.withInert(() => ui.switch(this, r => {
+      position(this.element, r.intersect(ui.clip), this.on, inert);
+      if (this.element.disabled) this.stopTracking();
+    }));
     if (changed) this.onchange?.(this.on);
     return changed;
   }
 
-  dispose() { this.element.remove(); }
+  dispose() { this.stopTracking(); this.element.remove(); }
 }
 
 export class DomCheckbox extends Checkbox {
   readonly element: HTMLButtonElement;
+  private readonly stopTracking: () => void;
   onchange?: (on: boolean) => void;
 
   constructor(host: HTMLElement, label: string, wake: () => void, on = false) {
     super(label, on);
     this.element = target(host, 'checkbox', label);
-    track(host, this.element, this, wake);
+    this.stopTracking = track(host, this.element, this, wake);
     this.element.onclick = () => {
       this.toggle();
       wake();
@@ -99,14 +119,20 @@ export class DomCheckbox extends Checkbox {
   }
 
   draw(ui: Ui) {
-    ui.ctx.withInert(() => ui.checkbox(this, r => position(this.element, r, this.on)));
+    const inert = ui.ctx.isInert;
+    if (this.element.getAttribute('aria-label') !== this.label) this.element.setAttribute('aria-label', this.label);
+    ui.ctx.withInert(() => ui.checkbox(this, r => {
+      position(this.element, r.intersect(ui.clip), this.on, inert);
+      if (this.element.disabled) this.stopTracking();
+    }));
   }
 
-  dispose() { this.element.remove(); }
+  dispose() { this.stopTracking(); this.element.remove(); }
 }
 
 export class DomSegmented extends Segmented {
   readonly group: HTMLDivElement;
+  private readonly stops: Array<() => void> = [];
   readonly elements: HTMLButtonElement[];
   onchange?: (label: string, index: number) => void;
 
@@ -121,7 +147,7 @@ export class DomSegmented extends Segmented {
     host.append(this.group);
     this.elements = labels.map((label, i) => {
       const el = target(this.group, 'radio', label);
-      track(host, el, this, wake);
+      this.stops.push(track(host, el, this, wake));
       const choose = (next: number) => {
         if (next === this.selected) return;
         this.selected = next;
@@ -130,31 +156,41 @@ export class DomSegmented extends Segmented {
       };
       el.onclick = e => { if (e.detail === 0) choose(i); };
       el.onkeydown = e => {
-        const n = labels.length;
+        const active = this.elements.filter(button => !button.disabled);
+        const current = active.indexOf(el);
+        if (current < 0) return;
+        const n = active.length;
         const next = e.key === 'Home' ? 0 : e.key === 'End' ? n-1 :
-          ['ArrowLeft','ArrowUp'].includes(e.key) ? (i+n-1)%n :
-          ['ArrowRight','ArrowDown'].includes(e.key) ? (i+1)%n : null;
+          ['ArrowLeft','ArrowUp'].includes(e.key) ? (current+n-1)%n :
+          ['ArrowRight','ArrowDown'].includes(e.key) ? (current+1)%n : null;
         if (next === null) return;
         e.preventDefault();
-        choose(next);
-        this.elements[next]!.focus({preventScroll:true});
+        const button = active[next]!;
+        choose(this.elements.indexOf(button));
+        button.focus({preventScroll:true});
       };
       return el;
     });
   }
 
   draw(ui: Ui) {
+    const inert = ui.ctx.isInert;
     const changed = ui.ctx.withInert(() => ui.segmented(this, cells => cells.forEach((r, i) => {
       const el = this.elements[i]!;
-      position(el, r, i === this.selected);
-      el.tabIndex = i === this.selected ? 0 : -1;
+      position(el, r.intersect(ui.clip), i === this.selected, inert);
+      if (el.disabled) this.stops[i]!();
+      el.tabIndex = -1;
     })));
+    const selected = this.elements[this.selected]!;
+    const entry = selected.disabled ? this.elements.find(el => !el.disabled) : selected;
+    this.group.inert = !entry;
+    if (entry) entry.tabIndex = 0;
     if (changed) {
-      if (this.group.contains(this.group.ownerDocument.activeElement)) this.elements[this.selected]!.focus({preventScroll:true});
+      if (this.group.contains(this.group.ownerDocument.activeElement)) entry?.focus({preventScroll:true});
       this.onchange?.(this.labels[this.selected]!, this.selected);
     }
     return changed;
   }
 
-  dispose() { this.group.remove(); }
+  dispose() { this.stops.forEach(stop => stop()); this.group.remove(); }
 }
