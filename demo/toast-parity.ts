@@ -115,7 +115,7 @@ async function start() {
     b.end();
     left.render(art, a.paint, { ppp: scale });
     right.render(art, b.paint, { ppp: scale });
-    if (b.wantsRepaint()) a.requestRepaint();
+    a.requestRepaintAfter(b.nextRepaint());
   });
   right.onMeasured = () => { if (b.adapter.apply(right.takeStats())) loop.wake(); };
   for (const canvas of [reference, native]) {

@@ -110,6 +110,7 @@ interface Hit {
   readonly layer: number;
   /** Registered by {@link Context.scrollArea}: takes the wheel, not the pointer. */
   readonly scroll?: ScrollDirection;
+  readonly swipeTo?: string;
   /** A text control, which needs the native input focused within the press. */
   readonly text?: TextKind;
   /** The smaller part a finger presses, where a finger swipe should go to what lies under the rest. */
@@ -342,6 +343,13 @@ export class Context {
           this.pendingSwipe = { x: this.scrollX, y: this.scrollY };
         } else this.active = scroll.id;
       }
+      if (control && this.pressedNow && control.sense !== 'hover' && !fingerScroll) {
+        this.active = control.id;
+        // Keep the tap until the finger moves far enough to start scrolling.
+        if (this.touch && control.swipeTo && control.swipeTo === this.scrollY) {
+          this.pendingSwipe = { x: control.swipeTo, y: control.swipeTo };
+        }
+      }
       if (this.pendingSwipe) {
         const delta = p.sub(this.origin);
         if (delta.length() >= 4) {
@@ -350,7 +358,6 @@ export class Context {
           this.swipeStarted = true;
         }
       }
-      if (control && this.pressedNow && control.sense !== 'hover' && !fingerScroll) this.active = control.id;
       // A press raises the layer it lands on above the others of its order.
       const pressed = fingerScroll ? scroll : control ?? scroll;
       if (this.pressedNow && pressed) this.layers[pressed.layer]!.z = ++this.zTop;
@@ -714,7 +721,7 @@ export class Context {
   }
 
   /** Registers `rect` as control `id` for this frame and returns how it was used. */
-  interact(id: string, rect: Rect, sense: Sense, clip: Rect = Rect.EVERYTHING, text?: TextKind, finger?: Rect): Response {
+  interact(id: string, rect: Rect, sense: Sense, clip: Rect = Rect.EVERYTHING, text?: TextKind, finger?: Rect, swipeTo?: string): Response {
     if (this.inert || this.clipped(rect)) {
       return {
         id, rect, hovered: false, held: false, pressed: false, released: false,
@@ -722,7 +729,7 @@ export class Context {
       };
     }
     const visible = rect.intersect(clip);
-    if (visible.width() > 0 && visible.height() > 0) this.hits.push({ id, rect: visible, sense, layer: this.current, text, finger: finger?.intersect(clip) });
+    if (visible.width() > 0 && visible.height() > 0) this.hits.push({ id, rect: visible, sense, layer: this.current, text, swipeTo, finger: finger?.intersect(clip) });
     const hovered = this.hovered === id && (this.active === null || this.active === id);
     const held = this.active === id && (this.down || this.releasedNow);
     const focused = this.focus === id;
@@ -909,8 +916,8 @@ export class Context {
         if (area < 0 || this.compareLayers(h.layer, hits[area]!.layer) >= 0) area = i;
       } else {
         const previous = hits[top];
-        // Table rows highlight on hover but must not cover the scrollbar drawn over them.
-        if (previous?.finger && previous.layer === h.layer && h.sense === 'hover') continue;
+        // Keep the scrollbar above the rows it scrolls.
+        if (previous?.finger && previous.layer === h.layer && (h.sense === 'hover' || h.swipeTo)) continue;
         if (!previous || this.compareLayers(h.layer, previous.layer) >= 0) top = i;
       }
     }

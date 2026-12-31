@@ -269,3 +269,103 @@ test('drawing the same Select twice in one frame warns once via Context.claim', 
     console.warn = orig;
   }
 });
+
+test('MorphSelect scrolls to End and starts the next opening at the chosen row', () => {
+  const {ctx, access} = makeCtx();
+  ctx.theme.reduceMotion = true;
+  const select = new MorphSelect(['A','B','C','D','E','F','G','H'], 2);
+  let tick = 0;
+  const frame = (key?: string) => {
+    if (key) ctx.keyDown(key);
+    ctx.begin(vec2(240,160),1,++tick/60);
+    new Ui(ctx, rect(10,80,120,44)).morphSelect(select);
+    ctx.end();
+  };
+  frame();
+  frame('Tab');
+  frame('Enter');
+  frame('End');
+  frame();
+  const popup = access.nodes.find(n=>n.role==='listbox')!;
+  assert.ok(popup.rect.max.y <= 160);
+  const last = access.nodes.find(n=>n.role==='option' && n.label==='H')!;
+  assert.equal(access.focus,last.id);
+  assert.ok(last.rect.max.y <= 160);
+  frame('Enter');
+  assert.equal(select.value(),'H');
+  frame();
+  frame('Enter');
+  assert.equal(select.morph.scroll.offset,0);
+});
+
+for (const input of ['wheel', 'swipe', 'tap', 'scrollbar']) {
+  test(`MorphSelect handles ${input} over popup options`, () => {
+    const {ctx} = makeCtx();
+    ctx.theme.reduceMotion = true;
+    const select = new MorphSelect(Array.from('ABCDEFGH'));
+    select.open = true;
+    let tick = 0;
+    const frame = () => {
+      ctx.begin(vec2(240,160),1,++tick/60);
+      new Ui(ctx, rect(10,80,120,44)).morphSelect(select);
+      ctx.end();
+    };
+    frame();
+    const point = vec2(72,75);
+    if (input === 'wheel') ctx.wheel(vec2(0,60),point);
+    else if (input === 'scrollbar') {
+      ctx.pointerDown(vec2(184,30));
+      frame();
+      ctx.pointerUp(vec2(184,90));
+    } else {
+      ctx.pointerDown(point,true);
+      frame();
+      if (input === 'tap') {
+        ctx.pointerUp(vec2(72,74));
+        frame();
+        assert.equal(select.value(),'B');
+        assert.equal(select.open,false);
+        return;
+      }
+      ctx.pointerMove(vec2(72,15));
+      frame();
+      ctx.pointerUp(vec2(72,15));
+    }
+    frame();
+    assert.ok(select.morph.scroll.offset >= 59);
+    assert.equal(select.open,true);
+    assert.equal(select.value(),'A');
+  });
+}
+
+test('MorphSelect bounces below a fixed anchor and collapses from the visible choice', () => {
+  const {ctx} = makeCtx();
+  const select = new MorphSelect(Array.from('ABCDEFGHIJKLMNOPQRSTUVWX'));
+  const screen = rect(0,0,528,420);
+  const anchor = rect(390,14,124,44);
+  let time = 0;
+  const frame = () => {
+    const f = select.morph.frame(select,anchor,screen,ctx.theme,1/60,time += 1/60);
+    select.wasOpen = select.open;
+    assert.equal(f.shape.min.y,anchor.min.y);
+    assert.equal(f.shape.max.x,anchor.max.x);
+    assert.ok(f.shape.max.y <= screen.max.y);
+    return f;
+  };
+  select.open = true;
+  const opening = Array.from({length:90},frame);
+  const settled = opening.at(-1)!;
+  assert.ok(opening.some(f => f.shape.height() > settled.shape.height() + 1));
+  assert.equal(settled.scroll?.bar,0);
+  select.morph.scroll.jump(select.morph.scroll.max(),time);
+  const last = frame().rows.at(-1)!;
+  select.selected = last.index;
+  select.open = false;
+  const closing = frame().rows.at(-1)!;
+  assert.ok(closing.bounds.min.y > last.bounds.min.y - anchor.height());
+  for (let i=0; i<90; i++) {
+    const f = frame();
+    if (f.shape.height() === anchor.height()) assert.equal(f.moving,false);
+  }
+  assert.equal(frame().rows.at(-1)!.bounds.center().y,anchor.center().y);
+});
