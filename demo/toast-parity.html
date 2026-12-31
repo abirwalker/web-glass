@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Toast comparison · web-glass</title>
+<style>
+  * { box-sizing:border-box }
+  body { margin:0; background:#121318; color:#f6f6fa; font:15px/1.5 system-ui; color-scheme:dark }
+  main { width:min(1080px,93%,100% - 56px); margin:8vh auto }
+  h1 { margin:0; font-size:26px; letter-spacing:-.6px }
+  h2 { font-size:16px; margin:0 0 10px }
+  header,fieldset,label,footer { display:flex; align-items:center; gap:12px; flex-wrap:wrap }
+  header,footer { justify-content:space-between }
+  fieldset { position:relative; min-width:0; padding:20px 28px; border:none; margin:2px -28px -6px; gap:20px }
+  label { gap:7px }
+  #commands,#toggles {display:flex;align-items:center;gap:10px;position:relative}
+  #commands {flex-wrap:wrap;padding:10px 0}
+  #commands button {cursor:pointer}
+  #toggles {margin-left:auto;gap:18px;padding:10px 0}
+  #toggles label {position:relative;cursor:pointer;flex-wrap:nowrap;font-size:14px}
+  #toggles span {display:inline-block}
+  @media(max-width:460px){#toggles {gap:8px;width:100%;justify-content:space-between} #toggles label {flex-direction:column-reverse} #commands{display:grid;grid-template-columns:1fr 1fr;width:100%}}
+  :focus-visible { outline:2px solid #9bd9ff; outline-offset:3px }
+  #alternative { color:#c5c8d2; text-underline-offset:4px }
+
+  .panes { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:18px; margin-top:32px }
+  .stage { position:relative; border-radius:16px; overflow:hidden; height:clamp(360px,42vh,420px) }
+  canvas { display:block; width:100%; height:100% }
+  footer { font-size:14px; color:#c5c8d2 }
+  #error { color:#ffbbab }
+  @media(max-width:760px) {
+    main { margin:20px auto }
+    .panes { grid-template-columns:1fr; margin-top:20px }
+    #toggles {margin-left:0}
+    fieldset { margin-top:-4px }
+  }
+</style>
+<main>
+  <header>
+    <h1>Toast comparison</h1>
+    <a id="alternative" href="?picker=standard">Try standard Select</a>
+  </header>
+  <div class="panes">
+    <section><h2>Canvas</h2><div class="stage"><canvas id="reference" aria-hidden="true"></canvas></div></section>
+    <section><h2>Native HTML label</h2><div class="stage">
+      <canvas id="native" aria-hidden="true"></canvas>
+    </div></section>
+  </div>
+  <fieldset disabled aria-label="Toast controls">
+    <div id="commands"><button data-icon="Check">Check</button><button data-icon="Info">Info</button><button data-icon="Warning">Warning</button>
+    <button id="dismiss">Dismiss</button></div>
+    <div id="toggles">
+      <label for="timed"><span data-for="timed"></span>Auto-dismiss (2.6s)</label>
+      <label for="motion"><span data-for="motion"></span>Reduce motion</label>
+    </div>
+  </fieldset>
+  <footer>Choose a message to replace the current toast. Hover either toast to pause its timer.<span id="backend"></span></footer>
+  <p id="error" role="alert"></p>
+</main>
+<script type="module" src="../dist/demo/toast-parity.js"></script>
+</html>

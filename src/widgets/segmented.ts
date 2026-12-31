@@ -109,6 +109,11 @@ export class Segmented {
     this.held = false;
     this.released = true;
   }
+  cancel() {
+    this.held = this.pressed = this.released = false;
+    this.grab = null;
+  }
+
   /** Whether the pointer holds the control. */
   isHeld(): boolean {
     return this.held;

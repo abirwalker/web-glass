@@ -13,7 +13,7 @@ import { Color } from '../color.ts';
 import { lerp, Rect, smoothstep, Vec2, vec2 } from '../geometry.ts';
 import { Corner, Glass, Material } from '../material.ts';
 import { Surface } from '../theme.ts';
-import type { TextStyle } from '../gpu/text.ts';
+import type { TextLayout, TextStyle } from '../gpu/text.ts';
 import type { Icon } from '../icon.ts';
 import type { ImageFit, Picture } from '../picture.ts';
 import type { ColorPicker } from '../widgets/color-picker.ts';
@@ -34,10 +34,11 @@ import type { ContextMenu } from '../widgets/context-menu.ts';
 import { popupPresence, type Popup } from '../widgets/popup.ts';
 import { drawGauge, drawSpinner, type GaugeOptions, type SpinnerOptions } from '../widgets/progress.ts';
 import type { Sheet } from '../widgets/sheet.ts';
-import type { Toast } from '../widgets/toast.ts';
+import type { Toast, ToastContent, ToastLine } from '../widgets/toast.ts';
 import { BAR_INSET, BAR_REST, BAR_WIDTH, barEnds, type ScrollArea, type ScrollFrame } from '../widgets/scroll.ts';
 import type { Segmented } from '../widgets/segmented.ts';
 import type { Select } from '../widgets/select.ts';
+import type { MorphSelect } from '../widgets/morph-select.ts';
 import type { Stepper } from '../widgets/stepper.ts';
 import type { DragValue } from '../widgets/drag-value.ts';
 import { Slider } from '../widgets/slider.ts';
@@ -62,6 +63,17 @@ const MENU_ITEM_CORNER = Corner.radius(14);
 const AREA_RADIUS = 18;
 // Room around the text of a text area.
 const AREA_PAD = vec2(14, 10);
+
+/** Canvas placement for a Select label rendered by a native host. */
+export interface SelectLabel {
+  bounds: Rect;
+  position: Vec2;
+  layout: TextLayout;
+  color: Color;
+  clip: Rect;
+  scale: number;
+  blur: number;
+}
 
 /** What a row of a menu shows besides its label. */
 export interface MenuItemOptions {
@@ -271,17 +283,17 @@ export class Ui {
    * The button's glass turns into the menu and the menu flows back into it. Set `popup.open` to
    * `false` when an item is chosen. Returns what `f` returned, or `undefined` while it is closed.
    */
-  menuButton<R>(button: Button, popup: Popup, f: (ui: Ui) => R): R | undefined {
-    const b = this.drawButton(button, 1 - popupPresence(popup.progress()), popup.open);
+  menuButton<R>(button: Button, popup: Popup, f: (ui: Ui) => R, renderLabel?: (frame: SelectLabel) => void): R | undefined {
+    const b = this.drawButton(button, 1 - popupPresence(popup.progress()), popup.open, undefined, renderLabel);
     if (b.clicked) popup.open = true;
     return this.popup(popup, b.rect, f);
   }
 
   /** Adds a row of a menu across the available width and returns `true` when it was chosen. */
-  menuItem(label: string, options: MenuItemOptions = {}): boolean {
+  menuItem(label: string, options: MenuItemOptions = {}, native?: { highlighted: boolean; renderLabel: (frame: SelectLabel) => void }): boolean {
     const role = options.checked === undefined ? 'menuitem' : 'menuitemcheckbox';
     const mc = this.menuContext;
-    if (!mc) return this.drawMenuRow(label, options, role, this.nextId(), true, false).clicked;
+    if (!mc) return this.drawMenuRow(label, options, role, this.nextId(), true, native?.highlighted ?? false, native?.renderLabel).clicked;
     const index = mc.itemIds.length;
     const id = this.nextId();
     mc.itemIds.push(id);
@@ -312,6 +324,7 @@ export class Ui {
     id: string,
     inTabOrder: boolean,
     highlighted: boolean,
+    renderLabel?: (label: SelectLabel) => void,
   ): Response {
     const ctx = this.ctx;
     const rect = this.allocate(vec2(this.availableWidth(), MENU_ITEM_HEIGHT));
@@ -331,7 +344,10 @@ export class Ui {
     const glyphs = p.glyphs;
     if (glyphs) {
       const l = glyphs.layout(label, { size: ctx.theme.bodySize, weight: 500 });
-      p.text(vec2(x, cy - l.height * 0.5), l, color);
+      const position = vec2(x, cy - l.height * 0.5);
+      if (renderLabel) renderLabel({ bounds: rect, position, layout: l, color: color.fade(p.opacity),
+        clip: p.clip, scale: 1, blur: this.menuBlur });
+      else p.text(position, l, color);
     }
     let right = rect.max.x - 12;
     if (options.checked) {
@@ -348,7 +364,7 @@ export class Ui {
 
   // Draws `button` with its surface and label at opacity `fade`, so a menu button can hand its
   // glass over to its menu. Returns where its surface was drawn.
-  private drawButton(button: Button, fade: number, expanded?: boolean, overrideRect?: Rect): { clicked: boolean; rect: Rect } {
+  private drawButton(button: Button, fade: number, expanded?: boolean, overrideRect?: Rect, renderLabel?: (frame: SelectLabel) => void): { clicked: boolean; rect: Rect } {
     this.ctx.claim(button, 'Button');
     const glyphs = this.ctx.paint.glyphs;
     const measure = (label: string, size: number) => glyphs?.layout(label, { size, weight: 600 }).width ?? 0;
@@ -360,12 +376,12 @@ export class Ui {
     if (r.pointer) button.pointer(r.pointer);
     if (r.pressed && r.pointer) button.press(r.pointer);
     if (r.released && r.pointer) button.release(r.pointer);
-    const f = this.paintButton(button, rect, fade);
+    const f = this.paintButton(button, rect, fade, true, renderLabel);
     this.focusRing(id, f.rect, f.corner);
     return { clicked: r.clicked, rect: f.rect };
   }
 
-  private paintButton(button: Button, rect: Rect, fade: number, enabled = true) {
+  private paintButton(button: Button, rect: Rect, fade: number, enabled = true, renderLabel?: (frame: SelectLabel) => void) {
     const glyphs = this.ctx.paint.glyphs;
     const f = button.frame(rect, this.ctx.theme, this.surface, this.ctx.dt, this.ctx.adapter, enabled);
     const p = this.ctx.paint;
@@ -375,22 +391,26 @@ export class Ui {
     const label = button.label && glyphs ? glyphs.layout(button.label, { size: f.fontSize, weight: 600 }) : null;
     const at = buttonContent(f, label?.width ?? 0);
     if (f.icon) p.icon(at.iconCenter, f.iconSize * f.labelScale, f.icon, color);
-    if (label) p.textCentered(Rect.fromCenterSize(at.labelCenter, vec2(label.width, label.height)), label, color, f.labelScale);
+    if (renderLabel && label) {
+      renderLabel({ bounds: f.rect, position: at.labelCenter.sub(vec2(label.width * f.labelScale / 2, label.height / 2)),
+        layout: label, color: color.fade(p.opacity), clip: p.clip, scale: f.labelScale, blur: 0 });
+    } else if (label) p.textCentered(Rect.fromCenterSize(at.labelCenter, vec2(label.width, label.height)), label, color, f.labelScale);
     if (f.moving) this.ctx.requestRepaint();
     return f;
   }
 
   /** Adds `box` with its label and returns `true` when it flipped. */
-  checkbox(box: Checkbox): boolean {
+  checkbox(box: Checkbox, place?: (row: Rect) => void): boolean {
     this.ctx.claim(box, 'Checkbox');
     const before = box.on;
-    this.checkRow(box.label, { role: 'checkbox', label: box.label, checked: box.on }, (r, rect) => {
+    const row = this.checkRow(box.label, { role: 'checkbox', label: box.label, checked: box.on }, (r, rect) => {
       if (r.pointer) box.pointer(r.pointer, r.hovered);
       if (r.pressed && r.pointer) box.press(r.pointer);
       if (r.released && r.pointer) box.release(r.pointer, r.hovered);
       if (r.clicked) box.toggle();
       return box.frame(rect, this.ctx.theme, this.surface, this.ctx.dt, this.ctx.adapter);
     });
+    place?.(row.rect);
     return box.on !== before;
   }
 
@@ -1457,11 +1477,12 @@ export class Ui {
   }
 
   /** Adds `toggle` and returns `true` when it flipped. */
-  switch(toggle: Switch): boolean {
+  switch(toggle: Switch, place?: (hit: Rect) => void): boolean {
     this.ctx.claim(toggle, 'Switch');
     const rect = this.allocate(Switch.size(toggle.scale));
     const id = this.nextId();
-    const r = this.interact(id, rect.expand(4), 'drag');
+    const hit = rect.expand(4);
+    const r = this.interact(id, hit, 'drag');
     this.ctx.focusable(id, rect);
     const before = toggle.on;
     if (this.ctx.takeAccessClick(id)) toggle.toggle();
@@ -1477,11 +1498,12 @@ export class Ui {
     p.addGlass(f.glass);
     this.focusRing(id, f.track, Corner.CAPSULE);
     if (f.moving) this.ctx.requestRepaint();
+    place?.(hit);
     return toggle.on !== before;
   }
 
   /** Adds `control` across the available width and returns `true` when the choice changed. */
-  segmented(control: Segmented): boolean {
+  segmented(control: Segmented, place?: (cells: readonly Rect[]) => void): boolean {
     this.ctx.claim(control, 'Segmented');
     const natural = control.size();
     const width = control.fit ? natural.x : this.dir.kind === 'vertical' ? this.maxRect.width() : natural.x;
@@ -1518,6 +1540,7 @@ export class Ui {
     p.addGlass(f.glass);
     this.focusRing(id, f.track, Corner.CAPSULE);
     if (f.moving) this.ctx.requestRepaint();
+    place?.(f.cells);
     return control.selected !== before;
   }
 
@@ -1644,7 +1667,7 @@ export class Ui {
     });
   }
 
-  private scrollFrame(area: ScrollArea, view: Rect, input: ScrollInput, id: string, axis: 'x' | 'y') {
+  private scrollFrame(area: ScrollArea, view: Rect, input: ScrollInput, id: string, axis: 'x' | 'y', clip = this.clip) {
     const ctx = this.ctx;
     const now = ctx.now();
     const state = axis === 'x' ? area.x : area;
@@ -1656,7 +1679,7 @@ export class Ui {
 
     // A mouse takes the whole track; a finger only the thumb.
     const bar = this.scrollBar(area, view, state.offset, axis);
-    const grab = bar && bar.travel > 0 && ctx.interact(`${id}/bar/${axis}`, bar.hit, 'drag', this.clip, undefined, bar.thumb);
+    const grab = bar && bar.travel > 0 && ctx.interact(`${id}/bar/${axis}`, bar.hit, 'drag', clip, undefined, bar.thumb);
     if (grab && bar && grab.pointer && (grab.held || grab.released)) {
       if (grab.pressed) {
         const at = ctx.pressOrigin()[axis] - bar.top;
@@ -1667,16 +1690,17 @@ export class Ui {
     return state.frame(ctx.dt, now, ctx.theme.reduceMotion, !!grab && (grab.hovered || grab.held));
   }
 
-  private drawScrollBar(area: ScrollArea, view: Rect, f: ScrollFrame, axis: 'x' | 'y' = 'y') {
+  private drawScrollBar(area: ScrollArea, view: Rect, f: ScrollFrame, axis: 'x' | 'y' = 'y', popup?: Surface) {
     const ctx = this.ctx;
     const drawn = this.scrollBar(area, view, f.offset, axis);
     if (drawn && f.bar > 0.004) {
       const wide = 3 * f.wide;
-      const r = drawn.strip(drawn.top, drawn.length, BAR_INSET, BAR_WIDTH + wide);
-      ctx.paint.fill(r, Corner.CAPSULE, Color.black(0.38).lerp(Color.white(0.45), this.surface.darkness()).fade(f.bar));
+      const r = drawn.strip(drawn.top, drawn.length, popup ? 0 : BAR_INSET, (popup ? BAR_WIDTH / 2 : BAR_WIDTH) + wide);
+      ctx.paint.fill(r, Corner.CAPSULE, (popup ? popup.textColor().fade(0.32) : Color.black(0.38).lerp(Color.white(0.45), this.surface.darkness())).fade(f.bar));
     }
     if (f.moving) ctx.requestRepaint();
     else if (f.bar > 0.004) ctx.requestRepaintAfter(BAR_REST);
+    return drawn;
   }
 
   // Where the bar of `area` goes in `view`: shorter while the content stretches past an end.
@@ -1708,6 +1732,8 @@ export class Ui {
     return this.drawPopup(popup, anchor, f);
   }
 
+  private menuBlur = 0;
+
   private drawPopup<R>(popup: Popup, anchor: Rect, f: (ui: Ui) => R): R | undefined {
     const ctx = this.ctx;
     const id = this.nextId();
@@ -1735,6 +1761,7 @@ export class Ui {
         const ui = new Ui(ctx, new Rect(c.min.add(vec2(8, 8)), vec2(c.max.x - 8, c.min.y + 1e5)), id, surface);
         ui.clip = fr.shape.shrink(1);
         ui.spacing = 2;
+        ui.menuBlur = fr.blur;
         out = f(ui);
         p.clip = Rect.EVERYTHING;
         p.opacity = 1;
@@ -1747,17 +1774,153 @@ export class Ui {
         p.addGlass(Glass.of(fr.shape.shrink(1), Corner.radius(Math.max(fr.radius - 1, 0)), Material.blur(fr.blur)).withPresence(fr.presence));
       }
       [p.clip, p.mask, p.opacity] = [oldClip, oldMask, oldOpacity];
-      if (popup.settled() && (ctx.pressedOutside(fr.shape.union(anchor)) || ctx.secondaryPressedOutside(fr.shape) || ctx.takeKey('Escape'))) popup.open = false;
+      if (!ctx.isInert && popup.settled() && (ctx.pressedOutside(fr.shape.union(anchor)) || ctx.secondaryPressedOutside(fr.shape) || ctx.takeKey('Escape'))) popup.open = false;
       if (!popup.open) ctx.clearLayer(layer);
       return out;
     });
+  }
+
+  /** Expands a single glass surface in place. Returns true when the chosen option changes. */
+  morphSelect(select: MorphSelect, renderLabel?: (index: number | null, label: SelectLabel) => void): boolean {
+    const ctx = this.ctx;
+    ctx.claim(select, 'MorphSelect');
+    const id = this.nextId();
+    const name = this.pendingName;
+    this.pendingName = null;
+    const before = select.selected;
+    const width = select.width ?? Math.min(Math.max(this.availableWidth(), 120), 260);
+    const anchor = this.allocate(vec2(width, select.morph.height(ctx.theme)));
+    const optionId = (index: number) => `${id}/opt/${index}`;
+    if (!renderLabel) {
+      const trigger = this.interact(id, anchor, 'click');
+      ctx.focusable(id, anchor);
+      if (!select.open && (trigger.clicked || (trigger.focused && (ctx.takeKey('ArrowDown') || ctx.takeKey('ArrowUp'))))) {
+        select.open = true;
+        if (ctx.isFocusByKey()) ctx.setFocus(optionId(select.selected), true);
+      }
+    }
+    const layer = ctx.layer(`${id}/menu`, 'popup');
+    const scrollId = `${id}/scroll`;
+    const fr = select.morph.frame(select, anchor, ctx.screen, ctx.theme, ctx.dt, ctx.now(),
+      renderLabel ? undefined : view => ctx.withLayer(layer, () => {
+        const input = ctx.scrollArea(scrollId, view, ctx.screen, 'vertical');
+        return this.scrollFrame(select.morph.scroll, view, input, scrollId, 'y', ctx.screen);
+      }));
+    if (fr.moving) ctx.requestRepaint();
+    const close = (restore: boolean) => {
+      select.open = false;
+      if (restore) ctx.setFocus(id, true);
+      ctx.requestRepaint();
+    };
+    const draw = () => {
+      const { shape, view, rows, stroke } = fr;
+      const p = ctx.paint;
+      const oldClip = p.clip;
+      const corner = Corner.circular(fr.radius);
+      if (select.open && !select.wasOpen) select.highlighted = select.selected;
+      if (select.open && !renderLabel) {
+        const focus = ctx.focused();
+        if (select.wasOpen && (ctx.pressedOutside(shape) || (focus && focus !== id && !focus.startsWith(`${id}/opt/`)))) close(false);
+        else if (ctx.takeKey('Escape')) close(true);
+        else {
+          let index = select.morph.order.indexOf(select.highlighted);
+          if (ctx.takeKey('ArrowDown')) index++;
+          if (ctx.takeKey('ArrowUp')) index--;
+          if (ctx.takeKey('Home')) index = 0;
+          if (ctx.takeKey('End')) index = rows.length-1;
+          const next = rows[Math.min(rows.length-1, Math.max(0, index))]!.index;
+          if (next !== select.highlighted) {
+            select.highlighted = next;
+            select.morph.reveal(next);
+            ctx.requestRepaint();
+            ctx.setFocus(optionId(next), true);
+          }
+        }
+      }
+      p.clip = select.open || fr.moving ? ctx.screen : this.clip;
+      const glass = Glass.of(shape, corner, ctx.theme.regular);
+      const surface = backdropSurface(ctx.adapter.prepare(select.morph.key, glass, true));
+      p.addGlass(glass);
+      p.clip = p.clip.intersect(view);
+      const color = surface.textColor();
+      const ids: string[] = [];
+      const pointer = ctx.pointer();
+      const moved = pointer && !pointer.equals(select.lastPointer ?? Vec2.ZERO);
+      select.lastPointer = pointer;
+      if (select.open && !renderLabel) ctx.interact(`${id}/block`, shape, 'hover');
+      for (const [i, row] of rows.entries()) {
+        const { index, bounds } = row;
+        const opt = optionId(index);
+        if (select.open && !renderLabel) {
+          const r = ctx.interact(opt, bounds, 'click', view, undefined, undefined, fr.scroll ? scrollId : undefined);
+          if (r.hovered && moved) select.highlighted = index;
+          if (index === select.highlighted) ctx.focusable(opt, bounds);
+          if (r.clicked) {
+            select.selected = index;
+            close(ctx.isFocusByKey());
+          }
+        }
+        if (select.open) {
+          ids.push(opt);
+          if (index === select.highlighted) {
+            const highlight = fr.scroll ? new Rect(bounds.min, bounds.max.sub(vec2(select.morph.inset, 0))) : bounds;
+            p.fill(highlight.intersect(shape), Corner.circular(fr.innerRadius), surface.fillColor().fade(fr.reveal));
+          }
+        }
+        if (bounds.max.y <= view.min.y || bounds.min.y >= view.max.y) continue;
+        const primary = select.open ? i === 0 : index === select.selected;
+        if (!primary && !select.open && !fr.reveal) continue;
+        const text = select.options[index]!;
+        const cy = bounds.center().y;
+        let left = bounds.min.x + 10;
+        const opacity = primary ? (!select.open && fr.offscreen ? 1 - fr.reveal : 1) : fr.reveal;
+        if (primary && select.icon) {
+          p.icon(vec2(left+9, cy), 18, select.icon, color);
+          left += 25;
+        }
+        const layout = p.glyphs?.layout(text, {size:ctx.theme.bodySize+1, weight:500});
+        if (layout) {
+          const position = vec2(left, cy-layout.height/2);
+          const clip = view.intersect(new Rect(bounds.min, vec2(bounds.max.x-(primary ? 26 : 0), bounds.max.y)));
+          if (renderLabel) renderLabel(primary && !select.open ? null : index, {
+            bounds: primary && !select.open ? shape : bounds, position, layout, clip,
+            color: color.fade(opacity*p.opacity), scale:1, blur:0,
+          });
+          else {
+            const saved = p.clip;
+            p.clip = saved.intersect(clip);
+            p.text(position, layout, color.fade(opacity));
+            p.clip = saved;
+          }
+        }
+      }
+      p.line(stroke[0], stroke[1], 1.5, color);
+      p.line(stroke[1], stroke[2], 1.5, color);
+      select.morph.bar = fr.scroll ? this.drawScrollBar(select.morph.scroll, view, fr.scroll, 'y', surface) : null;
+      if (select.open && !renderLabel) {
+        for (const {index, bounds} of rows) ctx.describe(optionId(index), bounds, {
+          role:'option', label:select.options[index]!, checked:index === select.selected,
+        });
+        ctx.describe(`${id}/list`, shape, {role:'listbox', label:name ?? select.value(), owns:ids});
+      }
+      p.clip = oldClip;
+    };
+    if (select.open || fr.moving) ctx.withLayer(layer, draw);
+    else draw();
+    if (!renderLabel) {
+      if (!select.open) this.focusRing(id, anchor, Corner.CAPSULE);
+      ctx.describe(id, anchor, {role:'combobox', label:name ?? select.value(), valueText:select.value(),
+        expanded:select.open, owns:select.open ? [`${id}/list`] : undefined});
+    }
+    select.wasOpen = select.open;
+    return before !== select.selected;
   }
 
   /**
    * Adds `select`, a dropdown button showing the chosen option that grows into a menu of options
    * when clicked or activated by keyboard. Returns `true` when the selection changed.
    */
-  select(select: Select): boolean {
+  select(select: Select, renderLabel?: (index: number | null, label: SelectLabel) => void): boolean {
     this.ctx.claim(select, 'Select');
     const ctx = this.ctx;
     const p = ctx.paint;
@@ -1791,7 +1954,7 @@ export class Ui {
 
     const optPrefix = `${id}/opt/`;
     const listboxId = `${id}/listbox`;
-    if (select.popup.open && !select.wasOpen) {
+    if (!renderLabel && select.popup.open && !select.wasOpen) {
       select.highlighted = Math.min(Math.max(Math.round(select.selected), 0), select.options.length - 1);
       select.lastPointer = r.pointer;
       if (openedByKey || ctx.isFocusByKey()) ctx.setFocus(`${optPrefix}${select.highlighted}`, true);
@@ -1814,7 +1977,10 @@ export class Ui {
       const l = glyphs.layout(select.value(), { size: f.fontSize, weight: 600 });
       const oldClip = p.clip;
       p.clip = oldClip.intersect(new Rect(vec2(left - 2, f.rect.min.y), vec2(chevronX - 10, f.rect.max.y)));
-      p.textScaled(vec2(left, cy - l.height * 0.5), l, color, f.labelScale, vec2(left, cy));
+      const position = vec2(left, cy - l.height * 0.5);
+      if (renderLabel) renderLabel(null, { bounds: f.rect, position, layout: l,
+        color: color.fade(p.opacity), clip: p.clip, scale: f.labelScale, blur: 0 });
+      else p.textScaled(position, l, color, f.labelScale, vec2(left, cy));
       p.clip = oldClip;
     }
     p.icon(vec2(chevronX, cy), 15 * f.labelScale, 'ChevronsUpDown', color.fade(0.62));
@@ -1823,7 +1989,7 @@ export class Ui {
 
     select.popup.width = Math.max(select.width ?? f.rect.width(), f.rect.width());
     this.drawPopup(select.popup, f.rect, menu => {
-      if (select.popup.open) {
+      if (!renderLabel && select.popup.open) {
         const focused = ctx.focused();
         const inMenu = focused === id || (focused !== null && focused.startsWith(optPrefix));
         // Tabbing out of the open menu closes it cleanly instead of leaving it floating.
@@ -1831,7 +1997,7 @@ export class Ui {
           select.popup.open = false;
         }
       }
-      if (select.popup.open) {
+      if (!renderLabel && select.popup.open) {
         if (ctx.takeKey('ArrowDown')) {
           select.nudgeHighlight(1);
           ctx.setFocus(`${optPrefix}${select.highlighted}`, true);
@@ -1875,6 +2041,7 @@ export class Ui {
           optId,
           select.popup.open && active,
           select.popup.open && active,
+          renderLabel ? label => renderLabel(i, label) : undefined,
         );
         listRect = listRect.union(row.rect);
         if (pointerMoved && row.hovered && select.popup.open) select.highlighted = i;
@@ -1885,7 +2052,7 @@ export class Ui {
           if (byKey) ctx.setFocus(id, true);
         }
       }
-      if (select.popup.open) {
+      if (!renderLabel && select.popup.open) {
         ctx.describe(listboxId, listRect, { role: 'listbox', label: name ?? select.value(), owns: optIds });
       }
     });
@@ -2350,21 +2517,41 @@ export class Ui {
    * input outside the pills. Returns the id of a toast whose action button was clicked this frame,
    * or `null`.
    */
-  toast(toast: Toast): number | null {
+  toast(toast: Toast, renderLine?: (line: ToastLine) => void): number | null {
     this.ctx.claim(toast, 'Toast');
     const ctx = this.ctx;
     const id = this.nextId();
-    const fr = toast.frame(ctx.screen, ctx.theme, ctx.now(), ctx.dt);
-    if (!fr.items.length) return null;
-    if (fr.moving) ctx.requestRepaint();
-    else if (fr.nextWake < Infinity) ctx.requestRepaintAfter(fr.nextWake);
-
     const p = ctx.paint;
     const glyphs = p.glyphs;
     const textStyle: TextStyle = { size: ctx.theme.bodySize, weight: 500 };
     const lineH = Math.ceil((glyphs?.layout('Hg', textStyle).height ?? ctx.theme.bodySize) * 1.2);
     const measureText = (s: string) => (glyphs ? glyphs.layout(s, textStyle).width : s.length * 8);
     const measureBtn = (label: string, size: number) => glyphs?.layout(label, { size, weight: 600 }).width ?? label.length * 7;
+    const padX = 16;
+    const layout = (item: ToastContent) => {
+      const iconW = item.icon ? 26 : 0;
+      const actionSize = item.action?.measure(ctx.theme, measureBtn);
+      const closeSize = item.closeBtn?.measure(ctx.theme, () => 0);
+      const trailingW = (actionSize ? actionSize.x + 10 : 0) + (closeSize ? closeSize.x + 8 : 0);
+      const maxPillW = Math.min(440, Math.max(ctx.screen.width() - 32, 160));
+      const maxTextW = Math.max(maxPillW - padX * 2 - iconW - trailingW, 80);
+      const lines = wrap(item.message, maxTextW, measureText).slice(0, 2)
+        .map(line => item.message.slice(line.start, line.end).trimEnd());
+      const textW = Math.max(0, ...lines.map(measureText));
+      const textH = Math.max(lines.length, 1) * lineH;
+      const width = Math.min(Math.max(padX * 2 + iconW + textW + trailingW, 120), maxPillW);
+      const height = Math.max(textH + 20, (actionSize?.y ?? 0) + 12, (closeSize?.y ?? 0) + 12, 42);
+      return { lines, textH, iconW, actionSize, closeSize, size: vec2(width, height) };
+    };
+    const layouts = new Map<number, ReturnType<typeof layout>>();
+    const fr = toast.frame(ctx.screen, ctx.theme, ctx.now(), ctx.dt, item => {
+      const measured = layout(item);
+      layouts.set(item.id, measured);
+      return measured.size;
+    });
+    if (!fr.items.length) return null;
+    if (fr.moving) ctx.requestRepaint();
+    else if (fr.nextWake < Infinity) ctx.requestRepaintAfter(fr.nextWake);
 
     let acted: number | null = null;
     ctx.withLayer(ctx.layer(id, 'toast'), () => {
@@ -2373,21 +2560,7 @@ export class Ui {
       p.mask = 0;
 
       for (const item of fr.items) {
-        const padX = 16;
-        const padY = 10;
-        const iconW = item.icon ? 26 : 0;
-        const actionSize = item.action ? item.action.measure(ctx.theme, measureBtn) : null;
-        const closeSize = item.closeBtn ? item.closeBtn.measure(ctx.theme, () => 0) : null;
-        const trailingW = (actionSize ? actionSize.x + 10 : 0) + (closeSize ? closeSize.x + 8 : 0);
-        const maxPillW = Math.min(440, Math.max(ctx.screen.width() - 32, 160));
-        const maxTextW = Math.max(maxPillW - padX * 2 - iconW - trailingW, 80);
-        const lines = wrap(item.message, maxTextW, measureText).slice(0, 2);
-        let textW = 0;
-        for (const line of lines) textW = Math.max(textW, measureText(item.message.slice(line.start, line.end).trimEnd()));
-        const textH = Math.max(lines.length, 1) * lineH;
-        const wantW = Math.min(Math.max(padX * 2 + iconW + textW + trailingW, 120), maxPillW);
-        const wantH = Math.max(textH + padY * 2, (actionSize?.y ?? 0) + 12, (closeSize?.y ?? 0) + 12, 42);
-        if (toast.measure(item.id, vec2(wantW, wantH))) ctx.requestRepaint();
+        const { lines, textH, iconW, actionSize, closeSize } = layouts.get(item.id)!;
 
         const corner = lines.length > 1 ? Corner.radius(22) : Corner.CAPSULE;
         const glass = Glass.of(item.shape, corner, { ...ctx.theme.thick, shadowRadius: 20, shadowY: 8 }).withPresence(item.presence);
@@ -2396,7 +2569,7 @@ export class Ui {
 
         const drawPill = () => {
           const pill = item.open ? ctx.interact(`${id}/${item.id}`, item.shape, 'hover') : null;
-          if (item.open) {
+          if (item.open && !renderLine) {
             ctx.describe(`${id}/${item.id}/status`, item.shape, { role: 'status', label: item.message });
           }
 
@@ -2410,11 +2583,13 @@ export class Ui {
           }
           const textTop = cy - textH * 0.5;
           for (let n = 0; n < lines.length; n++) {
-            const line = lines[n]!;
-            const text = item.message.slice(line.start, line.end).trimEnd();
+            const text = lines[n]!;
             if (glyphs && text) {
               const l = glyphs.layout(text, textStyle);
-              p.text(vec2(x, textTop + n * lineH + (lineH - l.height) * 0.5), l, surface.textColor());
+              const position = vec2(x, textTop + n * lineH + (lineH - l.height) * 0.5);
+              const color = surface.textColor();
+              if (renderLine) renderLine({ item, index: n, position, layout: l, color, clip: p.clip, opacity: p.opacity });
+              else p.text(position, l, color);
             }
           }
 

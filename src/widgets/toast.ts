@@ -8,6 +8,7 @@ import { POINTS, Spring, tuning } from '../animation.ts';
 import type { Color } from '../color.ts';
 import { lerp, Rect, smoothstep, vec2, type Vec2 } from '../geometry.ts';
 import type { Icon } from '../icon.ts';
+import type { TextLayout } from '../gpu/text.ts';
 import type { Theme } from '../theme.ts';
 import { Button } from './button.ts';
 import { motionTuning } from './thumb.ts';
@@ -42,7 +43,7 @@ export interface ToastItemOptions {
 }
 
 /** How one toast looks this frame, from {@link Toast.frame}. */
-export interface ToastItemFrame {
+export interface ToastContent {
   readonly id: number;
   readonly key: number;
   readonly message: string;
@@ -51,9 +52,23 @@ export interface ToastItemFrame {
   readonly action: Button | null;
   readonly closeBtn: Button | null;
   readonly open: boolean;
+}
+
+export interface ToastItemFrame extends ToastContent {
   readonly shape: Rect;
   readonly presence: number;
   readonly show: number;
+}
+
+/** A line in screen points, ready for a native text host instead of the glyph atlas. */
+export interface ToastLine {
+  readonly item: ToastItemFrame;
+  readonly index: number;
+  readonly position: Vec2;
+  readonly layout: TextLayout;
+  readonly color: Color;
+  readonly clip: Rect;
+  readonly opacity: number;
 }
 
 /** What to draw for the stack this frame, from {@link Toast.frame}. */
@@ -172,7 +187,7 @@ export class Toast {
   }
 
   /** Steps springs and timers for all live toasts inside `screen`. */
-  frame(screen: Rect, theme: Theme, now: number, dt: number): ToastFrame {
+  frame(screen: Rect, theme: Theme, now: number, dt: number, measure?: (item: ToastContent) => Vec2): ToastFrame {
     if (!this.entries.length) return { items: [], moving: false, nextWake: Infinity };
 
     let moving = false;
@@ -182,6 +197,8 @@ export class Toast {
     const items: ToastItemFrame[] = [];
 
     for (const e of this.entries) {
+      // The first spring step needs the real wrapped height and width, even after an idle wake.
+      if (measure) e.size = measure(e);
       if (e.open && e.remaining < Infinity) {
         // Real clock delta lets a sleeping frame loop dismiss on time without per-frame wakes.
         if (e.lastTick !== null && !e.hovered) e.remaining -= Math.max(now - e.lastTick, 0);
