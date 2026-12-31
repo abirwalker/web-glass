@@ -1477,11 +1477,12 @@ export class Ui {
   }
 
   /** Adds `toggle` and returns `true` when it flipped. */
-  switch(toggle: Switch, place?: (track: Rect) => void): boolean {
+  switch(toggle: Switch, place?: (hit: Rect) => void): boolean {
     this.ctx.claim(toggle, 'Switch');
     const rect = this.allocate(Switch.size(toggle.scale));
     const id = this.nextId();
-    const r = this.interact(id, rect.expand(4), 'drag');
+    const hit = rect.expand(4);
+    const r = this.interact(id, hit, 'drag');
     this.ctx.focusable(id, rect);
     const before = toggle.on;
     if (this.ctx.takeAccessClick(id)) toggle.toggle();
@@ -1497,7 +1498,7 @@ export class Ui {
     p.addGlass(f.glass);
     this.focusRing(id, f.track, Corner.CAPSULE);
     if (f.moving) this.ctx.requestRepaint();
-    place?.(rect);
+    place?.(hit);
     return toggle.on !== before;
   }
 

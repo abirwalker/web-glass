@@ -80,7 +80,7 @@ test('DOM hit targets leave canvas switches, checkboxes and segments pixel-ident
   expect((await panes.last().screenshot()).equals(first)).toBe(true);
 });
 
-test('pressed toolbar controls have drawing room beyond their hit targets', async ({page},info)=>{
+test('pressed toolbar controls render a curved rim beyond the resting edge', async ({page},info)=>{
   await page.emulateMedia({reducedMotion:'no-preference'});
   await page.goto('/demo/toast-parity.html?backend='+info.project.name);
   for (const [id, direction] of [['dismiss',1],['timed',-1]] as const) {
@@ -91,10 +91,108 @@ test('pressed toolbar controls have drawing room beyond their hit targets', asyn
     const x=box.x+box.width/2, y=box.y+box.height/2;
     await page.mouse.down();
     await page.mouse.move(x+direction*75,y,{steps:5});
+    const edge = id==='timed' ? (await page.locator('[data-for=timed]').boundingBox())!.x : box.x+box.width;
+    const clip = {x:Math.round(edge)+(direction>0?0:-25),y:Math.round(y)-20,width:25,height:40};
+    await expect.poll(async()=>{
+      const png=(await page.screenshot({clip})).toString('base64');
+      return page.evaluate(async ({png,direction})=>{
+        const image=new Image();
+        image.src='data:image/png;base64,'+png;
+        await image.decode();
+        const g=document.createElement('canvas').getContext('2d')!;
+        g.drawImage(image,0,0);
+        const pixels=g.getImageData(0,0,25,40).data;
+        // Read outward from the resting edge. The outermost pixel samples the backdrop.
+        const rowWidths=Array.from({length:40},(_,y)=>{
+          const background=pixels[4*(y*25+(direction>0?24:0))]!;
+          for(let x=24;x>=0;x--){
+            const offset=4*(y*25+(direction>0?x:24-x));
+            if(pixels[offset]! > background+15) return x+1;
+          }
+          return 0;
+        });
+        const reach=Math.max(...rowWidths);
+        return reach>=5 && rowWidths.filter(w=>w>=4).length>=8 &&
+          rowWidths.some(w=>w>0 && w<reach-1);
+      },{png,direction});
+    }).toBe(true);
     const canvas=page.locator(id==='dismiss'?'fieldset > canvas':'#toggles canvas');
     const surface=(await canvas.boundingBox())!;
     expect(surface.x).toBeLessThan(box.x-12);
     expect(surface.x+surface.width).toBeGreaterThan(box.x+box.width+12);
     await page.mouse.up();
   }
+});
+
+declare global {
+  interface Window {
+    drawTargets: (mode: 'full'|'partial'|'hidden'|'inert')=>void;
+  }
+}
+
+test('DOM targets respect clipping, switch padding, label changes and inert parents', async ({page})=>{
+  await page.goto('/visual/scene.html');
+  await page.evaluate(async ()=>{
+    const core='/dist/src/index.js', dom='/dist/src/dom.js';
+    const {Context,Ui,vec2,rect}=await import(core) as typeof import('../src/index.ts');
+    const {DomSwitch,DomCheckbox,DomSegmented}=await import(dom) as typeof import('../src/dom.ts');
+    const host=document.body;
+    host.style.position='relative';
+    const ctx=new Context();
+    ctx.theme.reduceMotion=true;
+    let mode: Parameters<typeof window.drawTargets>[0]='full';
+    const wake=()=>requestAnimationFrame(()=>window.drawTargets(mode));
+    const toggle=new DomSwitch(host,'Motion',wake);
+    const box=new DomCheckbox(host,'Before',wake);
+    const segments=new DomSegmented(host,'Mode',['Left','Right'],()=>40,wake);
+    window.drawTargets=next=>{
+      mode=next;
+      ctx.begin(vec2(320,180),1,performance.now()/1000);
+      const draw=()=>{
+        const ui=new Ui(ctx,rect(30,20,160,160));
+        if(mode==='partial') ui.clip=rect(40,0,70,180);
+        if(mode==='hidden') ui.clip=rect(220,0,20,180);
+        toggle.draw(ui);
+        if(mode==='partial') box.label='After';
+        box.draw(ui);
+        segments.draw(ui);
+      };
+      if(mode==='inert') ctx.withInert(draw); else draw();
+      ctx.end();
+    };
+    window.drawTargets('full');
+  });
+  const toggle=page.locator('[role=switch]');
+  const box=page.locator('[role=checkbox]');
+  const radios=page.locator('[role=radio]');
+  await page.mouse.click(27,25);
+  await expect(toggle).toBeChecked();
+  await page.evaluate(()=>window.drawTargets('partial'));
+  await expect(box).toHaveAccessibleName('After');
+  for(const el of [toggle,box,radios.first()]){
+    const bounds=(await el.boundingBox())!;
+    expect(bounds.x).toBe(40);
+    await page.mouse.click(35,bounds.y+5);
+  }
+  await expect(toggle).toBeChecked();
+  await expect(box).not.toBeChecked();
+  await radios.first().press('ArrowRight');
+  await expect(radios.first()).toBeChecked();
+  await page.mouse.click(45,25);
+  await expect(toggle).not.toBeChecked();
+  await page.mouse.move(50,25);
+  await page.mouse.down();
+  for(const mode of ['inert','hidden'] as const){
+    await page.evaluate(value=>window.drawTargets(value),mode);
+    for(const el of [toggle,box,radios.first(),radios.last()]) {
+      await expect(el).toBeDisabled();
+      await expect(el).not.toBeFocused();
+    }
+    await page.mouse.up();
+    await page.mouse.click(45,25);
+    await page.evaluate(()=>window.drawTargets('full'));
+    await expect(toggle).not.toBeChecked();
+  }
+  await toggle.press('Space');
+  await expect(toggle).toBeChecked();
 });
