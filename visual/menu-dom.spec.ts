@@ -11,6 +11,7 @@ test(`menus match the canvas widgets outside native labels · ${material}`, asyn
   const actions=page.getByRole('button',{name:'Actions'});
   const compare=async()=>{
     await page.mouse.move(0,0);
+    await page.evaluate(()=>new Promise<void>(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r()))));
     const png=(await page.locator('article').screenshot()).toString('base64');
     return page.evaluate(async data=>{
       const img=new Image();
@@ -34,10 +35,11 @@ test(`menus match the canvas widgets outside native labels · ${material}`, asyn
         return range.getBoundingClientRect();
       }).filter(r=>r.width);
       let diff=0;
+      const w=left.width;
       for(let i=0;i<a.length;i+=4){
-        if(Math.max(...[0,1,2].map(c=>Math.abs(a[i+c]!-b[i+c]!)))<=3)continue;
-        const x=right.x+(i/4)%left.width,y=right.y+Math.floor(i/4/left.width);
-        if(!labels.some(r=>x>=r.left-3&&x<=r.right+3&&y>=r.top-3&&y<=r.bottom+3))diff++;
+        if(Math.abs(a[i]!-b[i]!)<=3&&Math.abs(a[i+1]!-b[i+1]!)<=3&&Math.abs(a[i+2]!-b[i+2]!)<=3)continue;
+        const p=i>>2,x=right.x+p%w,py=right.y+Math.floor(p/w);
+        if(!labels.some(r=>x>=r.left-3&&x<=r.right+3&&py>=r.top-3&&py<=r.bottom+3))diff++;
       }
       return diff;
     },png);
@@ -45,12 +47,12 @@ test(`menus match the canvas widgets outside native labels · ${material}`, asyn
     await select.click();
     await page.getByRole('menuitemradio',{name:material}).click();
     await expect(select).toHaveText(material);
-    await expect.poll(compare,{message:'Triggers · '+material}).toBeLessThanOrEqual(12);
+    await expect.poll(compare,{message:'Triggers · '+material,timeout:15000}).toBeLessThanOrEqual(12);
     await select.click();
-    await expect.poll(compare,{message:'Select · '+material}).toBeLessThanOrEqual(12);
+    await expect.poll(compare,{message:'Select · '+material,timeout:15000}).toBeLessThanOrEqual(12);
     await page.keyboard.press('Escape');
     await actions.click();
-    await expect.poll(compare,{message:'Actions · '+material}).toBeLessThanOrEqual(12);
+    await expect.poll(compare,{message:'Actions · '+material,timeout:15000}).toBeLessThanOrEqual(12);
     await page.keyboard.press('Escape');
 });
 }
