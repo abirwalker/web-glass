@@ -51,7 +51,7 @@ try {
   await page.click('#dismiss');
   await live.locator('div').waitFor({state:'detached'});
   await page.emulateMedia({reducedMotion:'reduce'});
-  await page.waitForFunction(()=>document.querySelector('#motion').checked);
+  await page.waitForFunction(()=>document.querySelector('#motion').getAttribute('aria-checked')==='true');
   await picker.press('Enter');
   await page.keyboard.press('ArrowDown');
   await page.keyboard.press('Enter');
@@ -64,7 +64,7 @@ try {
   const before = await visible.locator('span').boundingBox();
   await page.waitForTimeout(150);
   assert.deepEqual(await visible.locator('span').boundingBox(),before);
-  await page.check('#timed');
+  await page.click('#timed');
   await page.waitForTimeout(450);
   const box = await visible.locator('span').boundingBox();
   await page.mouse.move(box.x+10,box.y+5);
@@ -72,7 +72,7 @@ try {
   assert.equal(await visible.count(),1,'timer pauses on hover');
   await page.mouse.move(0,0);
   await live.locator('div').waitFor({state:'detached',timeout:5000});
-  await page.uncheck('#timed');
+  await page.click('#timed');
   await page.setViewportSize({width:360,height:790});
   await selectBackdrop('Dark');
   await page.click('[data-icon=Warning]');

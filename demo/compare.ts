@@ -1,3 +1,4 @@
+import { backdrop } from './controls.ts';
 import { Button, Color, Context, createRenderer, rect, runFrames, Theme, Ui, vec2 } from '../src/index.ts';
 
 import { createGlassLayer } from '../src/dom.ts';
@@ -156,11 +157,7 @@ function draw() {
   layer.invalidate();
   loop?.wake();
 }
-for (const option of Array.from(document.querySelectorAll('nav button'))) option.addEventListener('click',()=>{
-  mode=option.textContent!;
-  for(const item of Array.from(document.querySelectorAll('nav button'))) item.setAttribute('aria-pressed',String(item===option));
-  draw();
-});
+await backdrop(['Ribbon','Photo','Stripes'], value => { mode=value; draw(); });
 photo.onload=draw;
 photo.src='photo.jpg';
 new ResizeObserver(draw).observe(panel);

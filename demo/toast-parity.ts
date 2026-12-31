@@ -1,3 +1,4 @@
+import { toastControls } from './controls.ts';
 import { Context, createRenderer, listen, MorphSelect as CanvasMorphSelect, runFrames, Theme, Toast, Ui, rect, vec2 } from '../src/index.ts';
 import { DomSelect, DomToast, DomMorphSelect } from '../src/dom.ts';
 
@@ -11,8 +12,6 @@ if (standard) {
   alternative.textContent = 'Try MorphSelect';
 } else url.searchParams.set('picker', 'standard');
 alternative.href = url.href;
-const timed = document.querySelector<HTMLInputElement>('#timed')!;
-const motion = document.querySelector<HTMLInputElement>('#motion')!;
 const preference = matchMedia('(prefers-reduced-motion: reduce)');
 const messages = {
   Check: 'Song link copied',
@@ -24,6 +23,7 @@ async function start() {
   const requested = url.searchParams.get('backend');
   const backend = requested === 'webgl2' || requested === 'webgpu' ? requested : 'auto';
   const [left, right] = await Promise.all([createRenderer(reference, backend), createRenderer(native, backend)]);
+  const {timed,reduce:motion,wake} = await toastControls();
   const theme = new Theme();
   const contrast = matchMedia('(prefers-contrast: more)');
   const transparency = matchMedia('(prefers-reduced-transparency: reduce)');
@@ -32,7 +32,7 @@ async function start() {
     theme.reduceTransparency = transparency.matches;
   }
   syncAppearance();
-  theme.reduceMotion = motion.checked = preference.matches;
+  theme.reduceMotion = motion.on = preference.matches;
   const a = new Context(theme), b = new Context(theme);
   a.glyphs = left.text;
   b.glyphs = right.text;
@@ -130,7 +130,7 @@ async function start() {
   function show(icon: keyof typeof messages) {
     current = icon;
     for (const toast of [original, html]) {
-      toast.show(messages[icon], { icon, duration: timed.checked ? 2.6 : 0, dismissible: false });
+      toast.show(messages[icon], { icon, duration: timed.on ? 2.6 : 0, dismissible: false });
     }
     loop.wake();
   }
@@ -143,9 +143,9 @@ async function start() {
     loop.wake();
   };
   timed.onchange = () => show(current);
-  preference.onchange = () => { motion.checked = preference.matches; updateMotion(); };
+  preference.onchange = () => { motion.on = preference.matches; wake(); updateMotion(); };
   function updateMotion() {
-    theme.reduceMotion = motion.checked;
+    theme.reduceMotion = motion.on;
     loop.wake();
   }
   motion.onchange = updateMotion;

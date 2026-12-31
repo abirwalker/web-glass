@@ -3,15 +3,12 @@
 <title>Web Glass · Menu comparison</title>
 <style>
 *{box-sizing:border-box}
-body{margin:0;background:#101116;color:#f4f4f7;font:15px system-ui,sans-serif;color-scheme:dark}
-main{width:min(1120px,94%);margin:clamp(24px,9vh,120px) auto}
+body { margin:0;background:#101116;color:#f4f4f7;font:15px system-ui,sans-serif;color-scheme:dark}
+main{width:min(1120px,94%,100% - 56px);margin:clamp(24px,9vh,120px) auto}
 header,footer,nav{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
 h1{font-size:clamp(26px,4vw,38px);letter-spacing:-.045em;margin:5px 0}
 p,footer{color:#b4b6c4;margin:6px 0 24px}
-nav{gap:4px;background:#202129;padding:4px;border-radius:22px}
-button{font:inherit;cursor:pointer;border:0;background:none;padding:0;touch-action:none;border-radius:60px}
-nav button{padding:7px 16px;color:#b4b6c4;font-size:14px}
-nav [aria-pressed=true]{background:#414451;color:white}
+nav{max-width:100%}
 article{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px}
 h2{font-size:17px;letter-spacing:-.02em;margin:14px 0}
 section{height:clamp(360px,52vh,520px);position:relative;overflow:hidden;border-radius:26px;display:grid;place-content:center;gap:32px}
@@ -21,7 +18,7 @@ section{height:clamp(304px,52vh,500px);display:block}
 @media(max-width:760px){article{grid-template-columns:1fr;gap:6px}main{margin:18px auto}p{margin-bottom:12px}}
 </style>
 <main>
-<header><h1>Web Glass</h1><nav aria-label="Backdrop"><button aria-pressed="true">Photo</button><button aria-pressed="false">Gradient</button><button aria-pressed="false">Stripes</button></nav></header>
+<header><h1>Web Glass</h1><nav aria-label="Backdrop"></nav></header>
 <p>Open a control on the DOM side to compare it with the canvas rendering.</p>
 <article>
 <div><h2>Canvas</h2><section><canvas id="canvas"></canvas></section></div>
