@@ -400,16 +400,17 @@ export class Ui {
   }
 
   /** Adds `box` with its label and returns `true` when it flipped. */
-  checkbox(box: Checkbox): boolean {
+  checkbox(box: Checkbox, place?: (row: Rect) => void): boolean {
     this.ctx.claim(box, 'Checkbox');
     const before = box.on;
-    this.checkRow(box.label, { role: 'checkbox', label: box.label, checked: box.on }, (r, rect) => {
+    const row = this.checkRow(box.label, { role: 'checkbox', label: box.label, checked: box.on }, (r, rect) => {
       if (r.pointer) box.pointer(r.pointer, r.hovered);
       if (r.pressed && r.pointer) box.press(r.pointer);
       if (r.released && r.pointer) box.release(r.pointer, r.hovered);
       if (r.clicked) box.toggle();
       return box.frame(rect, this.ctx.theme, this.surface, this.ctx.dt, this.ctx.adapter);
     });
+    place?.(row.rect);
     return box.on !== before;
   }
 
@@ -1476,7 +1477,7 @@ export class Ui {
   }
 
   /** Adds `toggle` and returns `true` when it flipped. */
-  switch(toggle: Switch): boolean {
+  switch(toggle: Switch, place?: (track: Rect) => void): boolean {
     this.ctx.claim(toggle, 'Switch');
     const rect = this.allocate(Switch.size(toggle.scale));
     const id = this.nextId();
@@ -1496,11 +1497,12 @@ export class Ui {
     p.addGlass(f.glass);
     this.focusRing(id, f.track, Corner.CAPSULE);
     if (f.moving) this.ctx.requestRepaint();
+    place?.(rect);
     return toggle.on !== before;
   }
 
   /** Adds `control` across the available width and returns `true` when the choice changed. */
-  segmented(control: Segmented): boolean {
+  segmented(control: Segmented, place?: (cells: readonly Rect[]) => void): boolean {
     this.ctx.claim(control, 'Segmented');
     const natural = control.size();
     const width = control.fit ? natural.x : this.dir.kind === 'vertical' ? this.maxRect.width() : natural.x;
@@ -1537,6 +1539,7 @@ export class Ui {
     p.addGlass(f.glass);
     this.focusRing(id, f.track, Corner.CAPSULE);
     if (f.moving) this.ctx.requestRepaint();
+    place?.(f.cells);
     return control.selected !== before;
   }
 
