@@ -1663,7 +1663,7 @@ export class Ui {
     });
   }
 
-  private scrollFrame(area: ScrollArea, view: Rect, input: ScrollInput, id: string, axis: 'x' | 'y') {
+  private scrollFrame(area: ScrollArea, view: Rect, input: ScrollInput, id: string, axis: 'x' | 'y', clip = this.clip) {
     const ctx = this.ctx;
     const now = ctx.now();
     const state = axis === 'x' ? area.x : area;
@@ -1675,7 +1675,7 @@ export class Ui {
 
     // A mouse takes the whole track; a finger only the thumb.
     const bar = this.scrollBar(area, view, state.offset, axis);
-    const grab = bar && bar.travel > 0 && ctx.interact(`${id}/bar/${axis}`, bar.hit, 'drag', this.clip, undefined, bar.thumb);
+    const grab = bar && bar.travel > 0 && ctx.interact(`${id}/bar/${axis}`, bar.hit, 'drag', clip, undefined, bar.thumb);
     if (grab && bar && grab.pointer && (grab.held || grab.released)) {
       if (grab.pressed) {
         const at = ctx.pressOrigin()[axis] - bar.top;
@@ -1686,16 +1686,17 @@ export class Ui {
     return state.frame(ctx.dt, now, ctx.theme.reduceMotion, !!grab && (grab.hovered || grab.held));
   }
 
-  private drawScrollBar(area: ScrollArea, view: Rect, f: ScrollFrame, axis: 'x' | 'y' = 'y') {
+  private drawScrollBar(area: ScrollArea, view: Rect, f: ScrollFrame, axis: 'x' | 'y' = 'y', popup?: Surface) {
     const ctx = this.ctx;
     const drawn = this.scrollBar(area, view, f.offset, axis);
     if (drawn && f.bar > 0.004) {
       const wide = 3 * f.wide;
-      const r = drawn.strip(drawn.top, drawn.length, BAR_INSET, BAR_WIDTH + wide);
-      ctx.paint.fill(r, Corner.CAPSULE, Color.black(0.38).lerp(Color.white(0.45), this.surface.darkness()).fade(f.bar));
+      const r = drawn.strip(drawn.top, drawn.length, popup ? 0 : BAR_INSET, (popup ? BAR_WIDTH / 2 : BAR_WIDTH) + wide);
+      ctx.paint.fill(r, Corner.CAPSULE, (popup ? popup.textColor().fade(0.32) : Color.black(0.38).lerp(Color.white(0.45), this.surface.darkness())).fade(f.bar));
     }
     if (f.moving) ctx.requestRepaint();
     else if (f.bar > 0.004) ctx.requestRepaintAfter(BAR_REST);
+    return drawn;
   }
 
   // Where the bar of `area` goes in `view`: shorter while the content stretches past an end.
@@ -1794,16 +1795,21 @@ export class Ui {
         if (ctx.isFocusByKey()) ctx.setFocus(optionId(select.selected), true);
       }
     }
-    const fr = select.morph.frame(select, anchor, ctx.screen, ctx.theme, ctx.dt);
-    if (fr.moving) ctx.requestRepaint();
     const layer = ctx.layer(`${id}/menu`, 'popup');
+    const scrollId = `${id}/scroll`;
+    const fr = select.morph.frame(select, anchor, ctx.screen, ctx.theme, ctx.dt, ctx.now(),
+      renderLabel ? undefined : view => ctx.withLayer(layer, () => {
+        const input = ctx.scrollArea(scrollId, view, ctx.screen, 'vertical');
+        return this.scrollFrame(select.morph.scroll, view, input, scrollId, 'y', ctx.screen);
+      }));
+    if (fr.moving) ctx.requestRepaint();
     const close = (restore: boolean) => {
       select.open = false;
       if (restore) ctx.setFocus(id, true);
       ctx.requestRepaint();
     };
     const draw = () => {
-      const { shape, rows, stroke } = fr;
+      const { shape, view, rows, stroke } = fr;
       const p = ctx.paint;
       const oldClip = p.clip;
       const corner = Corner.circular(fr.radius);
@@ -1821,6 +1827,8 @@ export class Ui {
           const next = rows[Math.min(rows.length-1, Math.max(0, index))]!.index;
           if (next !== select.highlighted) {
             select.highlighted = next;
+            select.morph.reveal(next);
+            ctx.requestRepaint();
             ctx.setFocus(optionId(next), true);
           }
         }
@@ -1829,6 +1837,7 @@ export class Ui {
       const glass = Glass.of(shape, corner, ctx.theme.regular);
       const surface = backdropSurface(ctx.adapter.prepare(select.morph.key, glass, true));
       p.addGlass(glass);
+      p.clip = p.clip.intersect(view);
       const color = surface.textColor();
       const ids: string[] = [];
       const pointer = ctx.pointer();
@@ -1839,7 +1848,7 @@ export class Ui {
         const { index, bounds } = row;
         const opt = optionId(index);
         if (select.open && !renderLabel) {
-          const r = ctx.interact(opt, bounds, 'click', shape);
+          const r = ctx.interact(opt, bounds, 'click', view, undefined, undefined, fr.scroll ? scrollId : undefined);
           if (r.hovered && moved) select.highlighted = index;
           if (index === select.highlighted) ctx.focusable(opt, bounds);
           if (r.clicked) {
@@ -1850,24 +1859,27 @@ export class Ui {
         if (select.open) {
           ids.push(opt);
           if (index === select.highlighted) {
-            p.fill(bounds.intersect(shape), Corner.circular(fr.innerRadius), surface.fillColor().fade(fr.reveal));
+            const highlight = fr.scroll ? new Rect(bounds.min, bounds.max.sub(vec2(select.morph.inset, 0))) : bounds;
+            p.fill(highlight.intersect(shape), Corner.circular(fr.innerRadius), surface.fillColor().fade(fr.reveal));
           }
         }
-        if (i && !select.open && (!fr.reveal || index === select.selected)) continue;
-        const text = i ? select.options[index]! : select.value();
+        if (bounds.max.y <= view.min.y || bounds.min.y >= view.max.y) continue;
+        const primary = select.open ? i === 0 : index === select.selected;
+        if (!primary && !select.open && !fr.reveal) continue;
+        const text = select.options[index]!;
         const cy = bounds.center().y;
         let left = bounds.min.x + 10;
-        const opacity = i ? fr.reveal : 1;
-        if (!i && select.icon) {
+        const opacity = primary ? (!select.open && fr.offscreen ? 1 - fr.reveal : 1) : fr.reveal;
+        if (primary && select.icon) {
           p.icon(vec2(left+9, cy), 18, select.icon, color);
           left += 25;
         }
         const layout = p.glyphs?.layout(text, {size:ctx.theme.bodySize+1, weight:500});
         if (layout) {
           const position = vec2(left, cy-layout.height/2);
-          const clip = shape.intersect(new Rect(bounds.min, vec2(bounds.max.x-(i ? 0 : 26), bounds.max.y)));
-          if (renderLabel) renderLabel(!i && !select.open ? null : index, {
-            bounds: !i && !select.open ? shape : bounds, position, layout, clip,
+          const clip = view.intersect(new Rect(bounds.min, vec2(bounds.max.x-(primary ? 26 : 0), bounds.max.y)));
+          if (renderLabel) renderLabel(primary && !select.open ? null : index, {
+            bounds: primary && !select.open ? shape : bounds, position, layout, clip,
             color: color.fade(opacity*p.opacity), scale:1, blur:0,
           });
           else {
@@ -1880,6 +1892,7 @@ export class Ui {
       }
       p.line(stroke[0], stroke[1], 1.5, color);
       p.line(stroke[1], stroke[2], 1.5, color);
+      select.morph.bar = fr.scroll ? this.drawScrollBar(select.morph.scroll, view, fr.scroll, 'y', surface) : null;
       if (select.open && !renderLabel) {
         for (const {index, bounds} of rows) ctx.describe(optionId(index), bounds, {
           role:'option', label:select.options[index]!, checked:index === select.selected,

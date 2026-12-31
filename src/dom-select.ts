@@ -74,7 +74,7 @@ class PopupControls {
         }
       };
       row.addEventListener('focus', highlight);
-      row.onpointermove = () => { if (state.highlighted !== index) row.focus({preventScroll:true}); };
+      row.onpointermove = e => { if (e.pointerType === 'mouse' && state.highlighted !== index) row.focus({preventScroll:true}); };
       row.onclick = () => {
         this.toggle(false);
         pick(index);
@@ -296,12 +296,87 @@ export class DomSelect extends Select {
 /** A single expanding surface. Unlike Select, the chosen row stays at the trigger's edge. */
 export class DomMorphSelect extends DomSelect {
   readonly morph = new MorphLayout();
+  private readonly track: HTMLDivElement;
   popupWidth?: number;
 
   constructor(host: HTMLElement, name: string, options: readonly string[], wake: () => void,
     selected = 0, settings: MorphSelectOptions = {}) {
     super(host, name, options, wake, selected, settings);
     this.popupWidth = settings.popupWidth;
+    const scroll = this.morph.scroll;
+    const now = () => performance.now()/1000;
+    this.root.addEventListener('keydown', e => {
+      if (this.open && ['ArrowDown','ArrowUp','Home','End'].includes(e.key)) {
+        this.morph.reveal(this.highlighted);
+        wake();
+      }
+    });
+    this.menu.addEventListener('wheel', e => {
+      if (!this.open || !scroll.max() || !e.deltaY || e.ctrlKey) return;
+      e.preventDefault();
+      const unit = e.deltaMode === 1 ? this.rows[0]!.offsetHeight : e.deltaMode === 2 ? host.clientHeight : 1;
+      scroll.wheel(e.deltaY * unit, now());
+      wake();
+    }, {passive:false});
+    const track = this.track = host.ownerDocument.createElement('div');
+    track.style.cssText = 'position:absolute;pointer-events:auto;touch-action:none';
+    track.setAttribute('aria-hidden','true');
+    let grab: number | undefined;
+    const engage = (active: boolean) => {
+      this.morph.barEngaged = active;
+      wake();
+    };
+    track.onpointerenter = () => engage(true);
+    track.onpointerleave = () => { if (grab === undefined) engage(false); };
+    const moveBar = (e: PointerEvent) => {
+      const bar = this.morph.bar;
+      if (!bar) return;
+      const bounds = track.getBoundingClientRect();
+      const y = (e.clientY - bounds.top) * bar.hit.height() / bounds.height;
+      const travel = bar.hit.height() - bar.thumb.height();
+      if (travel <= 0) return;
+      if (grab === undefined) {
+        const at = y - (bar.thumb.min.y - bar.hit.min.y);
+        grab = at >= 0 && at <= bar.thumb.height() ? at : bar.thumb.height()/2;
+      }
+      scroll.jump((y - grab) / travel * scroll.max(), now());
+    };
+    let start = 0, dragged = false;
+    let pointer: number | undefined;
+    this.menu.onpointerdown = e => {
+      if (!e.isPrimary || e.button !== 0) return;
+      dragged = false;
+      if (!scroll.max()) return;
+      pointer = e.pointerId;
+      start = e.clientY;
+      (e.target as HTMLElement).setPointerCapture(pointer);
+      if (e.target === track) {
+        e.preventDefault();
+        moveBar(e);
+      } else scroll.press(start, now());
+      wake();
+    };
+    this.menu.onpointermove = e => {
+      if (pointer !== e.pointerId) return;
+      dragged ||= Math.abs(start-e.clientY) > 5;
+      if (grab !== undefined) moveBar(e);
+      else if (dragged) scroll.drag(e.clientY, now());
+      wake();
+    };
+    this.menu.onpointerup = this.menu.onpointercancel = this.menu.onlostpointercapture = e => {
+      if (pointer !== e.pointerId) return;
+      pointer = undefined;
+      if (grab !== undefined) {
+        if (e.type === 'pointerup') moveBar(e);
+        grab = undefined;
+        engage(false);
+      } else if (e.type === 'pointerup') scroll.release(now());
+      else scroll.cancel();
+      wake();
+    };
+    this.menu.addEventListener('click', e => {
+      if (dragged && e.detail) e.stopPropagation();
+    }, true);
   }
 
   override draw(ui: Ui) {
@@ -311,10 +386,28 @@ export class DomMorphSelect extends DomSelect {
     ui.morphSelect(this, (index, label) => {
       const button = index === null ? this.trigger : this.rows[index]!;
       visible.add(button);
+      button.style.touchAction = index !== null && this.morph.scroll.max() ? 'none' : 'auto';
       button.style.borderRadius = `${label.bounds.height()/2 - (index === null ? 0 : this.morph.inset)}px`;
       this.controls.label(index, label);
     });
     this.controls.finish(1);
-    for (const el of [this.trigger, ...this.rows]) if (!visible.has(el)) el.style.visibility = 'hidden';
+    const bar = this.morph.bar;
+    this.track.hidden = !bar;
+    if (bar) {
+      if (!this.track.isConnected) this.menu.append(this.track);
+      place(this.track, bar.hit);
+    } else this.morph.barEngaged = false;
+    if (!visible.has(this.trigger)) this.trigger.style.visibility = 'hidden';
+    for (const row of this.rows) {
+      if (visible.has(row)) continue;
+      // Offscreen buttons must still accept keyboard focus before the next scroll frame.
+      if (this.open) {
+        if (row.style.top !== '-100%') {
+          row.style.top = '-100%';
+          row.style.opacity = '0';
+          row.style.pointerEvents = 'none';
+        }
+      } else if (row.style.visibility !== 'hidden') row.style.visibility = 'hidden';
+    }
   }
 }
