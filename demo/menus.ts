@@ -1,3 +1,4 @@
+import { backdrop } from './controls.ts';
 import { Select, Material, Button, Context, createRenderer, Popup, rect, runFrames, Theme, Ui, vec2, type Icon } from '../src/index.ts';
 import { DomMenu, DomSelect } from '../src/dom.ts';
 
@@ -90,11 +91,7 @@ function draw(){
   }
   wake();
 }
-for(const el of Array.from(document.querySelectorAll('nav button')))el.addEventListener('click',()=>{
-  mode=el.textContent!;
-  for(const other of Array.from(document.querySelectorAll('nav button')))other.setAttribute('aria-pressed',String(el===other));
-  draw();
-});
+await backdrop(['Photo','Gradient','Stripes'], value => { mode=value; draw(); });
 motion.addEventListener('change',wake);
 photo.onload=draw;
 photo.src='photo.jpg';

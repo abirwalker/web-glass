@@ -1,20 +1,21 @@
-import { Button, Context, createRenderer, ICONS, listen, rect, runFrames, Theme, Ui, vec2 } from '../src/index.ts';
+import { backdrop } from './controls.ts';
+import { Button, Context, createRenderer, listen, rect, runFrames, Theme, Ui, vec2 } from '../src/index.ts';
 import { createGlassLayer } from '../src/dom.ts';
-import { tinted } from '../src/widgets/button.ts';
+
 
 const canvas = document.querySelector<HTMLCanvasElement>('#original')!;
 const art = document.querySelector<HTMLCanvasElement>('#art')!;
 const container = document.querySelector<HTMLElement>('#dom')!;
-const select = document.querySelector('select')!;
+let mode='Glow';
 const output = document.querySelector('output')!;
 const backend = new URLSearchParams(location.search).get('backend') === 'webgl2' ? 'webgl2' : 'auto';
 const renderer = await createRenderer(canvas, backend).catch(error => {
   output.textContent = 'The canvas comparison needs WebGPU or WebGL2. Try the HTML controls demo instead.';
-  select.disabled = true;
+
   throw error;
 });
 const theme = new Theme();
-theme.adaptive = false;
+
 const ctx = new Context(theme);
 ctx.glyphs = renderer.text;
 listen(canvas, ctx);
@@ -33,19 +34,8 @@ const controls = buttons.map(button => {
   const size = button.measure(theme, (label, size) => renderer.text.layout(label, { size, weight: 600 }).width);
   el.style.width = size.x + 'px';
   el.style.height = size.y + 'px';
-  const content = document.createElement('span');
-  if (button.icon) {
-    const paths = ICONS[button.icon].map(([type, d]) =>
-      '<path d="' + d + '" ' + (type === 'line' ? 'stroke="currentColor" fill="none"' : 'fill="currentColor"') + '/>').join('');
-    content.innerHTML = '<svg aria-hidden="true" viewBox="0 0 24 24" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round">' + paths + '</svg>';
-  }
-  content.append(button.label);
-  el.append(content);
   container.append(el);
-  const prominent = button.kind === 'prominent';
-  if (prominent) el.style.color = 'white';
-  const material = prominent ? tinted(theme.regular, theme.accent) : button.kind === 'clear' ? theme.clear : theme.regular;
-  layer.attach(el, { material, interactive: true });
+  layer.attachButton(el,new Button(button.label,{icon:button.icon ?? undefined,kind:button.kind,minWidth:button.minWidth}));
   el.onclick = () => output.textContent = 'DOM · ' + button.label;
   return { button, el };
 });
@@ -67,10 +57,10 @@ function draw() {
   gradient.addColorStop(1, '#ffbd74');
   brush.fillStyle = gradient;
   brush.fillRect(0, 0, w, h);
-  if (select.value === 'Photo' && photo.naturalWidth) {
+  if (mode === 'Photo' && photo.naturalWidth) {
     const k = Math.max(w / photo.width, h / photo.height);
     brush.drawImage(photo, (w - photo.width*k)/2, (h - photo.height*k)/2, photo.width*k, photo.height*k);
-  } else if (select.value === 'Stripes') {
+  } else if (mode === 'Stripes') {
     brush.transform(1, 0, -.55, 1, 0, 0);
     brush.fillStyle = '#fff9';
     for (let i = 0; i < w+h; i += 38) brush.fillRect(i, 0, 13, h);
@@ -97,7 +87,7 @@ const loop = runFrames(ctx, renderer, now => {
   ctx.end();
   renderer.render(art, ctx.paint, { ppp: devicePixelRatio });
 });
-select.onchange = draw;
+await backdrop(['Glow','Photo','Stripes'], value=>{ mode=value; draw(); });
 photo.onload = draw;
 new ResizeObserver(draw).observe(container);
 draw();

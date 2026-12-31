@@ -2,6 +2,36 @@ import { expect, test } from '@playwright/test';
 
 test.use({viewport:{width:900,height:750}, reducedMotion:'reduce'});
 
+test('Backdrop picker and toast controls support keyboard and pointer input', async ({page},info)=>{
+  await page.goto('/demo/toast-parity.html?backend='+info.project.name);
+  const timer = page.getByRole('switch',{name:/Auto-dismiss/});
+  await timer.click();
+  await expect(timer).toBeChecked();
+  await timer.press('Space');
+  await expect(timer).not.toBeChecked();
+  await page.setViewportSize({width:360,height:740});
+  await page.getByRole('button',{name:'Warning'}).click();
+  await expect(page.getByRole('status').first()).toBeVisible();
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(360);
+  await page.goto('/demo/compare.html?backend='+info.project.name);
+  const photo = page.getByRole('radio',{name:'Photo'});
+  await photo.click();
+  await expect(photo).toBeChecked();
+  await photo.press('ArrowRight');
+  await expect(page.getByRole('radio',{name:'Stripes'})).toBeChecked();
+});
+
+test('DOM demo renderer and glass controls', async ({page},info)=>{
+  await page.goto('/demo/dom.html?backend='+info.project.name);
+  const enabled = page.getByRole('checkbox',{name:'Apply glass'});
+  await enabled.press('Space');
+  await expect(page.locator('output')).toHaveText('Original HTML');
+  await enabled.click();
+  await page.getByRole('button',{name:/Renderer/}).click();
+  await page.getByRole('menuitemradio',{name:'SVG'}).click();
+  await expect(page.locator('output')).toContainText('svg');
+});
+
 test('DOM hit targets leave canvas switches, checkboxes and segments pixel-identical', async ({page},info)=>{
   await page.goto('/visual/scene.html');
   await page.evaluate(async backend=>{
@@ -48,4 +78,23 @@ test('DOM hit targets leave canvas switches, checkboxes and segments pixel-ident
   const panes=page.locator('canvas');
   const first=await panes.first().screenshot();
   expect((await panes.last().screenshot()).equals(first)).toBe(true);
+});
+
+test('pressed toolbar controls have drawing room beyond their hit targets', async ({page},info)=>{
+  await page.emulateMedia({reducedMotion:'no-preference'});
+  await page.goto('/demo/toast-parity.html?backend='+info.project.name);
+  for (const [id, direction] of [['dismiss',1],['timed',-1]] as const) {
+    const control=page.locator('#'+id);
+    await expect(control).toBeEnabled();
+    await control.hover();
+    const box=(await control.boundingBox())!;
+    const x=box.x+box.width/2, y=box.y+box.height/2;
+    await page.mouse.down();
+    await page.mouse.move(x+direction*75,y,{steps:5});
+    const canvas=page.locator(id==='dismiss'?'fieldset > canvas':'#toggles canvas');
+    const surface=(await canvas.boundingBox())!;
+    expect(surface.x).toBeLessThan(box.x-12);
+    expect(surface.x+surface.width).toBeGreaterThan(box.x+box.width+12);
+    await page.mouse.up();
+  }
 });

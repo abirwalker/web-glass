@@ -1,10 +1,12 @@
+import { Button } from '../src/index.ts';
+import { rendererPicker, enableGlass } from './controls.ts';
 import { createGlassLayer, type GlassMode } from '../src/dom.ts';
 
 const container = document.querySelector('section')!;
 const art = document.querySelector<HTMLCanvasElement>('#art')!;
 const brush = art.getContext('2d')!;
-const select = document.querySelector<HTMLSelectElement>('#backend')!;
-const enabled = document.querySelector<HTMLInputElement>('#enabled')!;
+let backend: GlassMode | 'auto' = 'auto';
+let enabled = true;
 const play = document.querySelector<HTMLButtonElement>('#play')!;
 const output = document.querySelector('output')!;
 const titles = ['Afterglow', 'High tide', 'Daybreak'];
@@ -59,17 +61,20 @@ async function setup() {
   layer?.destroy();
   layer = undefined;
   output.textContent = 'Original HTML';
-  if (!enabled.checked) return;
-  const backend = select.value as GlassMode | 'auto';
+  if (!enabled) return;
+
   const next = layer = createGlassLayer({ container, backdrop: art, backend });
   next.attach(document.querySelector('article')!, { material: 'regular' });
-  for (const button of document.querySelectorAll('button')) {
-    next.attach(button, { material: 'thick', interactive: true });
+  for (const button of container.querySelectorAll('button')) {
+    next.attachButton(button, new Button('', {size:button === play ? 'large' : 'regular'}));
   }
   await next.ready;
   if (layer === next) output.textContent = next.mode + ' · 4 HTML elements';
 }
-select.onchange = enabled.onchange = setup;
+await Promise.all([
+  rendererPicker(value=>{ backend=value as GlassMode | 'auto'; void setup(); }),
+  enableGlass(value=>{ enabled=value; void setup(); }),
+]);
 new ResizeObserver(draw).observe(container);
 draw();
 document.querySelector('main')!.inert = false;

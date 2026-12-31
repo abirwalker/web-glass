@@ -1,11 +1,12 @@
 import { expect, test } from '@playwright/test';
 
-test('menus match the canvas widgets outside native labels', async ({page},info)=>{
+for (const material of ['Default','Clear','Thick','Regular']) {
+test(`menus match the canvas widgets outside native labels · ${material}`, async ({page},info)=>{
   await page.setViewportSize({width:1200,height:820});
   await page.emulateMedia({reducedMotion:'reduce'});
   await page.goto('/demo/menus.html?backend='+info.project.name);
   await expect(page.locator('small')).toHaveText(info.project.name==='webgpu'?'WebGPU':'WebGL2');
-  await page.getByText('Stripes',{exact:true}).click();
+  await page.getByRole('radio',{name:'Stripes'}).click();
   const select=page.getByRole('button',{name:/Material:/});
   const actions=page.getByRole('button',{name:'Actions'});
   const compare=async()=>{
@@ -41,17 +42,18 @@ test('menus match the canvas widgets outside native labels', async ({page},info)
       return diff;
     },png);
   };
-  for(const material of ['Default','Clear','Thick','Regular']){
     await select.click();
-    await expect.poll(compare,{message:'Select · '+material}).toBeLessThanOrEqual(12);
     await page.getByRole('menuitemradio',{name:material}).click();
     await expect(select).toHaveText(material);
     await expect.poll(compare,{message:'Triggers · '+material}).toBeLessThanOrEqual(12);
+    await select.click();
+    await expect.poll(compare,{message:'Select · '+material}).toBeLessThanOrEqual(12);
+    await page.keyboard.press('Escape');
     await actions.click();
     await expect.poll(compare,{message:'Actions · '+material}).toBeLessThanOrEqual(12);
     await page.keyboard.press('Escape');
-  }
 });
+}
 
 test('actions restore focus and repeated labels retain the selected index', async ({page},info)=>{
   await page.setViewportSize({width:1200,height:820});
