@@ -9,6 +9,7 @@ import { Surface, Theme } from './theme.ts';
 import { Press, applyPress } from './widgets/press.ts';
 import { Lenses } from './dom-lenses.ts';
 export { Lenses };
+export { DomSwitch, DomCheckbox, DomSegmented } from './dom-controls.ts';
 export { DomToast } from './dom-toast.ts';
 export { DomSelect, DomMorphSelect, DomMenu, type DomMenuItem } from './dom-select.ts';
 
